@@ -46,7 +46,10 @@ def main() -> int:
     )
     subprocess.run([sys.executable, "-c", (
         "from pathlib import Path; from aqt.profiles import ProfileManager;"
-        f"pm = ProfileManager(Path({str(base)!r})); pm.setupMeta(); pm.setLang('en_US'); pm.profiles()"
+        f"pm = ProfileManager(Path({str(base)!r})); pm.setupMeta();"
+        # Anki replaces QT_SCALE_FACTOR with its own UI scale at startup, so set
+        # that instead. setLang saves it along with the language.
+        f"pm.setUiScale({float(args.scale)}); pm.setLang('en_US'); pm.profiles()"
     )], env=env, check=True)
     subprocess.run([sys.executable, "-c", (
         f"import sys, aqt; sys.argv = ['anki', '-b', {str(base)!r}]; aqt.run()"

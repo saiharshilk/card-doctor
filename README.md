@@ -4,7 +4,7 @@ An Anki add-on that finds the flashcards costing you the most review time, expla
 
 Most of the time lost in a big collection goes to a small number of bad cards: answers that are too long, lists, cloze cards that hide three things at once, near-duplicates, and pairs of cards that look almost the same but have different answers. Card Doctor ranks your cards by how much they cost you and tells you how to fix each one.
 
-**Status: early draft (v0.7).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
+**Status: early draft (v0.7).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Your notes only change when you press Apply, Keep apart, Tag for fixing or Mark as fixed, and every change can be undone.
 
 ![Worst cards tab](docs/worst-cards.png)
 
@@ -19,7 +19,7 @@ Requires Anki 23.10 or newer. Don't use the files on the Actions tab: GitHub zip
 
 1. Open **Tools → Card Doctor…**
 2. Enter which cards to check. Any browser search works. The default is `-is:suspended -is:new`, meaning every card you are currently studying.
-3. Press **Scan**. Nothing in your collection changes.
+3. Press **Scan**. Your cards aren't changed; only a short summary of the scan is saved, for the Progress tab.
 4. **Worst cards** tab: your cards ranked by pain score. Click a card to see why it scored high and how to fix it.
 5. **Look-alike cards** tab: duplicates, and confusable pairs (same question, different answer). Select pairs and press **Keep apart** so they're never reviewed on the same day (see below).
 6. **Suggest a fix (AI)…** asks Claude how to fix the selected card's note, then shows the change (see below).
@@ -168,7 +168,7 @@ The add-on calls the HTTP API with Python's standard library rather than Anthrop
 ## Settings
 **Tools → Add-ons → Card Doctor → Config.** Every threshold above can be changed; see [`addon/config.md`](addon/config.md).
 
-## Known limits in v0.5
+## Known limits in v0.7
 - Templates that build the question with JavaScript, or hide fields with CSS, may be read wrongly, since Card Doctor reads which fields a template uses rather than running it.
 - Look-alike detection compares words, not meaning, so "heart attack" and "myocardial infarction" are not matched yet.
 - AI suggestions work one card at a time. There's no batch mode yet.
@@ -204,7 +204,15 @@ The screenshots in this README are taken the same way, inside real Anki with a m
 python scripts/make_screenshots.py
 ```
 
-The mock deck is in `scripts/screenshots/driver/mock_deck.py`. The two AI suggestions shown are canned replies, so no API key is needed.
+The mock deck is in `scripts/screenshots/driver/mock_deck.py`. The two AI suggestions shown are canned replies, so no API key is needed. The screenshots are taken at 2× by default; `--scale 1` gives smaller files.
+
+To try the add-on by hand with the same cards, write the mock deck to a file and import it into a **new, throwaway profile** (File → Switch Profile → Add), not your own:
+
+```bash
+python scripts/make_mock_apkg.py   # writes dist/card_doctor_mock.apkg
+```
+
+It includes the review history, so the cards appear under the default search.
 
 Install the built file in Anki with **Tools → Add-ons → Install from file…**. Or, while developing, symlink the `addon/` folder into Anki's `addons21` folder.
 
