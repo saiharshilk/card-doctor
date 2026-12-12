@@ -8,7 +8,9 @@ from difflib import SequenceMatcher
 
 from .text import strip_html
 
-_TOKEN = re.compile(r"\s+|[^\s]+")
+# Whitespace, words, and single punctuation marks, so "nerve" -> "nerve,"
+# shows as an added comma rather than a changed word.
+_TOKEN = re.compile(r"\s+|\w+|[^\w\s]", re.UNICODE)
 
 DEL_STYLE = "background:#fdd;color:#900;text-decoration:line-through"
 INS_STYLE = "background:#dfd;color:#060"

@@ -4,7 +4,7 @@ An Anki add-on that finds the flashcards costing you the most review time, expla
 
 Most of the time lost in a big collection goes to a small number of bad cards: answers that are too long, lists, cloze cards that hide three things at once, near-duplicates, and pairs of cards that look almost the same but have different answers. Card Doctor ranks your cards by how much they cost you and tells you how to fix each one.
 
-**Status: early draft (v0.5).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
+**Status: early draft (v0.6).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
 
 ![Worst cards tab](docs/worst-cards.png)
 
@@ -55,15 +55,26 @@ This is a rough guide, not a controlled experiment. Cards also get easier as you
 
 ![Suggest a fix window](docs/suggest-fix.png)
 
-Select a card and press **Suggest a fix (AI)…**. The first time, Card Doctor asks for your Anthropic API key (from [console.anthropic.com](https://console.anthropic.com/settings/keys)). Claude reads the note, its problems and your review history, and suggests one of three things:
+Select a card and press **Suggest a fix (AI)…**. The first time, Card Doctor asks how to reach Claude:
+
+![AI settings](docs/ai-settings.png)
+
+- **Copy and paste with Claude.ai** (the default; free account, no API key). Card Doctor shows a prompt. Press **Copy prompt**, paste it into a new chat at [claude.ai](https://claude.ai), copy Claude's whole reply, paste it back, and press **Read reply**. The reply can contain extra text around the code block; Card Doctor finds the part it needs. If the reply is cut off or unusable, it tells you what to do.
+- **Anthropic API key** (one click, billed per use, from [console.anthropic.com](https://console.anthropic.com/settings/keys)). Card Doctor asks Claude directly.
+
+![Copy and paste mode](docs/chat-mode.png)
+
+Either way, Claude reads the note, its problems and your review history, and suggests one of three things:
 
 - **Keep**: the card is fine, or it can't be improved without more information.
 - **Rewrite**: the note is edited in place, so its cards keep their review history. It's tagged `CardDoctor::fixed::rewrite::<date>`. For cloze notes this is often renumbering the blanks (`c1, c1, c1` → `c1, c2, c3`), which adds new cards that start as new.
 - **Split**: the note becomes two or more new notes in the same deck. The original is suspended and tagged `CardDoctor::fixed::split::<date>`, not deleted.
 
-You see a before/after view (removed words in red, added in green), can change anything in **Edit before applying**, and then press **Apply**, **Try again** or **Cancel**. **Apply** is one step in Anki's undo history (Edit → Undo). For a leech you can also give the card a fresh start: remove the leech tag and unsuspend it.
+You see a before/after view (removed words in red, added in green), can change anything in **Edit before applying**, and then press **Apply**, **Try again** (**Paste another reply** in copy-and-paste mode) or **Cancel**. Claude is told to use only facts already on the card. Card Doctor can't check that automatically, so look over the green parts for anything new before applying.
 
-**What is sent, and what it costs:** only the note you ask about (its fields, note type name, deck name, review statistics and the problems found) is sent to Anthropic's API, and only when you press the button. Usage is billed to your own Anthropic account. One suggestion typically costs a few cents with the default model (Claude Opus 5.5 at medium effort). The key is saved in the add-on's settings on your computer and is not synced to AnkiWeb.
+![A suggestion, ready to apply](docs/chat-mode-result.png) **Apply** is one step in Anki's undo history (Edit → Undo). For a leech you can also give the card a fresh start: remove the leech tag and unsuspend it.
+
+**What is shared, and what it costs:** only the note you ask about (its fields, note type name, deck name, review statistics and the problems found), and only when you ask. In copy-and-paste mode you share it yourself by pasting the prompt into claude.ai, and it's covered by your Claude.ai plan, including the free one. In API mode it's sent to Anthropic's API and billed to your Anthropic account; one suggestion typically costs a few cents with the default model (Claude Opus 5.5 at medium effort). The key is saved in the add-on's settings on your computer and is not synced to AnkiWeb.
 
 ## How it works
 
@@ -130,7 +141,7 @@ A Qt window inside Anki. Scanning runs in the background so Anki stays responsiv
 
 ### 7. Suggest a fix (`addon/engine/rewrite.py`, `addon/engine/claude.py`, `addon/apply.py`)
 1. **Snapshot** the note's fields exactly as they are now.
-2. **Ask Claude** with a fixed set of card-writing rules (one fact per card, minimal answers, and no new facts: it may only rework what is already on the card) and a strict JSON format, so the answer always has the same shape: a diagnosis, an action (keep, rewrite or split), the new notes, and an explanation. If a safety check declines the request, the API retries it on a fallback model automatically.
+2. **Ask Claude** (through the API, or through a prompt you paste into claude.ai) with a fixed set of card-writing rules (one fact per card, minimal answers, and no new facts: it may only rework what is already on the card) and a strict JSON format, so the answer always has the same shape: a diagnosis, an action (keep, rewrite or split), the new notes, and an explanation. A chat can't be held to a format, so in copy-and-paste mode the prompt spells it out, and `extract_json` finds the JSON in whatever comes back (code block, bare, or with text around it). If a safety check declines the request, the API retries it on a fallback model automatically.
 3. **Check the answer** before showing it. It must use only real field names, can't leave the card's front (or cloze) field empty, must keep cloze deletions in the cloze field, and gets a warning if it drops an image or sound. Claude is also told which fields the card shows on the front, which it asks for, and which are background.
 4. **Show** a word-level before/after view and an editable copy. Your edits are checked again before applying.
 5. **Apply** as one undoable step. If the note was edited meanwhile, it refuses rather than overwrite your edit. Fixes leave dated `CardDoctor::fixed::` tags so the Progress tab can measure them.

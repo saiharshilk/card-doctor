@@ -151,3 +151,9 @@ def test_checks_use_the_real_cloze_field():
             {"action": "rewrite", "notes": [note(Title="{{c1::Cardio}}", Passage="A and B")]},
             TITLED_CLOZE,
         )
+
+
+def test_word_diff_keeps_punctuation_separate():
+    out = word_diff("facial nerve", "facial nerve, top")
+    assert out.startswith("facial nerve<span")
+    assert ">, top</span>" in out

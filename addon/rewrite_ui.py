@@ -9,6 +9,7 @@ from collections.abc import Callable
 from aqt import mw
 from aqt.operations import CollectionOp, QueryOp
 from aqt.qt import (
+    QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
@@ -19,12 +20,13 @@ from aqt.qt import (
     QLineEdit,
     QPlainTextEdit,
     QPushButton,
+    QRadioButton,
     QTabWidget,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
 )
-from aqt.utils import showWarning, tooltip
+from aqt.utils import openLink, showWarning, tooltip
 
 from .apply import NoteChangedError, apply_suggestion, snapshot_note
 from .engine import Diagnosis
@@ -37,7 +39,9 @@ from .engine.rewrite import (
     NoteSnapshot,
     Suggestion,
     SuggestionError,
+    build_chat_prompt,
     build_user_message,
+    extract_json,
     parse_suggestion,
 )
 
@@ -57,6 +61,8 @@ def _ai_config() -> dict:
     ai.setdefault("model", DEFAULT_MODEL)
     ai.setdefault("effort", DEFAULT_EFFORT)
     ai["api_key"] = ai.get("api_key") or os.environ.get("ANTHROPIC_API_KEY", "")
+    # "chat": copy and paste with claude.ai. "api": call the API with a key.
+    ai.setdefault("mode", "api" if ai["api_key"] else "chat")
     return ai
 
 
@@ -67,29 +73,46 @@ def _save_ai_config(ai: dict) -> None:
 
 
 class AISettingsDialog(QDialog):
-    """API key, model and effort. Shown on first use and from the main window."""
+    """How to reach Claude. Shown on first use and from the main window."""
 
     def __init__(self, parent: QWidget) -> None:
         super().__init__(parent)
         self.setWindowTitle("Card Doctor: AI settings")
-        ai = dict(_config().get("ai") or {})
+        ai = _ai_config()
         layout = QVBoxLayout(self)
 
         intro = QLabel(
-            "Card Doctor sends one note at a time to Claude, Anthropic's AI model, "
-            "to suggest a fix. You need your own API key from "
-            "<a href='https://console.anthropic.com/settings/keys'>console.anthropic.com</a>. "
-            "Usage is billed to your Anthropic account; one suggestion typically costs "
-            "a few cents.<br><br>"
-            "Only the note you ask about is sent: its fields, note type, deck name, "
-            "and review statistics. Nothing is sent until you press <b>Suggest a fix</b>."
+            "Card Doctor can ask Claude, Anthropic's AI model, how to fix one note at a "
+            "time. Only the note you ask about is shared: its fields, note type, deck "
+            "name and review statistics, and only when you press <b>Suggest a fix</b>."
         )
         intro.setWordWrap(True)
-        intro.setOpenExternalLinks(True)
         layout.addWidget(intro)
 
-        form = QFormLayout()
-        self.key = QLineEdit(ai.get("api_key", ""))
+        self.chat_mode = QRadioButton("Copy and paste with Claude.ai (free account, no API key)")
+        chat_help = QLabel(
+            "Card Doctor gives you a prompt to paste into a chat at "
+            "<a href='https://claude.ai'>claude.ai</a>, and you paste Claude's reply back."
+        )
+        self.api_mode = QRadioButton("Anthropic API key (one click, billed per use)")
+        api_help = QLabel(
+            "Get a key at <a href='https://console.anthropic.com/settings/keys'>"
+            "console.anthropic.com</a>. One suggestion typically costs a few cents. The "
+            "key is stored in this add-on's settings on this computer only, not synced."
+        )
+        for label in (chat_help, api_help):
+            label.setWordWrap(True)
+            label.setOpenExternalLinks(True)
+            label.setContentsMargins(24, 0, 0, 6)
+        layout.addWidget(self.chat_mode)
+        layout.addWidget(chat_help)
+        layout.addWidget(self.api_mode)
+        layout.addWidget(api_help)
+
+        self.api_box = QWidget()
+        form = QFormLayout(self.api_box)
+        form.setContentsMargins(24, 0, 0, 0)
+        self.key = QLineEdit(dict(_config().get("ai") or {}).get("api_key", ""))
         self.key.setEchoMode(QLineEdit.EchoMode.Password)
         self.key.setPlaceholderText(
             "Uses the ANTHROPIC_API_KEY environment variable if left empty"
@@ -102,14 +125,11 @@ class AISettingsDialog(QDialog):
         self.effort.setCurrentText(ai.get("effort", DEFAULT_EFFORT))
         self.effort.setToolTip("Higher effort thinks longer: better on hard cards, slower and costlier.")
         form.addRow("Effort:", self.effort)
-        layout.addLayout(form)
+        layout.addWidget(self.api_box)
 
-        note = QLabel(
-            "The key is stored in this add-on's settings on this computer only. "
-            "It is not synced to AnkiWeb."
-        )
-        note.setWordWrap(True)
-        layout.addWidget(note)
+        (self.api_mode if ai["mode"] == "api" else self.chat_mode).setChecked(True)
+        self.api_mode.toggled.connect(self.api_box.setEnabled)
+        self.api_box.setEnabled(ai["mode"] == "api")
 
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel
@@ -121,23 +141,30 @@ class AISettingsDialog(QDialog):
     def _save(self) -> None:
         ai = dict(_config().get("ai") or {})
         ai.update(
+            mode="api" if self.api_mode.isChecked() else "chat",
             api_key=self.key.text().strip(),
             model=self.model.text().strip() or DEFAULT_MODEL,
             effort=self.effort.currentText(),
             setup_done=True,
         )
+        if ai["mode"] == "api" and not (ai["api_key"] or os.environ.get("ANTHROPIC_API_KEY")):
+            showWarning("Enter an API key, or choose copy and paste with Claude.ai.", parent=self)
+            return
         _save_ai_config(ai)
         self.accept()
 
 
+def _ready(ai: dict) -> bool:
+    return ai.get("setup_done") and (ai["mode"] == "chat" or bool(ai["api_key"]))
+
+
 def ensure_ai_ready(parent: QWidget) -> bool:
-    """Show the settings dialog on first use, or when no key is available."""
-    ai = _ai_config()
-    if ai.get("setup_done") and ai["api_key"]:
+    """Show the settings dialog on first use, or when the API mode has no key."""
+    if _ready(_ai_config()):
         return True
     if AISettingsDialog(parent).exec() != QDialog.DialogCode.Accepted:
         return False
-    return bool(_ai_config()["api_key"])
+    return bool(_ready(_ai_config()))
 
 
 class NoteEditor(QWidget):
@@ -214,6 +241,8 @@ class RewriteDialog(QDialog):
         self.warnings.setStyleSheet("color:#b00")
         self.warnings.hide()
         layout.addWidget(self.warnings)
+        self.chat_panel = self._build_chat_panel()
+        layout.addWidget(self.chat_panel, 1)
         self.notes = QTabWidget()
         layout.addWidget(self.notes, 1)
 
@@ -228,7 +257,7 @@ class RewriteDialog(QDialog):
 
         buttons = QHBoxLayout()
         self.settings_button = QPushButton("AI settings…")
-        self.settings_button.clicked.connect(lambda: AISettingsDialog(self).exec())
+        self.settings_button.clicked.connect(self._open_settings)
         self.retry_button = QPushButton("Try again")
         self.retry_button.clicked.connect(self.request)
         self.apply_button = QPushButton("Apply")
@@ -243,6 +272,55 @@ class RewriteDialog(QDialog):
         buttons.addWidget(self.apply_button)
         layout.addLayout(buttons)
 
+    def _build_chat_panel(self) -> QWidget:
+        """Copy the prompt to claude.ai, paste the reply back."""
+        panel = QWidget()
+        box = QVBoxLayout(panel)
+        box.setContentsMargins(0, 0, 0, 0)
+        step1 = QLabel(
+            "<b>1.</b> Copy this prompt and paste it into a new chat at claude.ai."
+        )
+        box.addWidget(step1)
+        self.prompt_box = QPlainTextEdit()
+        self.prompt_box.setReadOnly(True)
+        box.addWidget(self.prompt_box, 2)
+        row = QHBoxLayout()
+        copy_button = QPushButton("Copy prompt")
+        copy_button.clicked.connect(self._copy_prompt)
+        open_button = QPushButton("Open claude.ai")
+        open_button.clicked.connect(lambda: openLink("https://claude.ai/new"))
+        row.addWidget(copy_button)
+        row.addWidget(open_button)
+        row.addStretch(1)
+        box.addLayout(row)
+        box.addWidget(QLabel("<b>2.</b> Copy Claude's whole reply and paste it here."))
+        self.reply_box = QPlainTextEdit()
+        self.reply_box.setPlaceholderText("Paste Claude's reply here…")
+        box.addWidget(self.reply_box, 1)
+        read_row = QHBoxLayout()
+        read_button = QPushButton("Read reply")
+        read_button.clicked.connect(self._read_reply)
+        read_row.addStretch(1)
+        read_row.addWidget(read_button)
+        box.addLayout(read_row)
+        return panel
+
+    def _open_settings(self) -> None:
+        if AISettingsDialog(self).exec() == QDialog.DialogCode.Accepted:
+            self.request()  # the way of asking may have changed
+
+    def _copy_prompt(self) -> None:
+        QApplication.clipboard().setText(self.prompt_box.toPlainText())
+        tooltip("Prompt copied. Paste it into claude.ai.", parent=self)
+
+    def _read_reply(self) -> None:
+        try:
+            data = extract_json(self.reply_box.toPlainText())
+        except SuggestionError as err:
+            self._failed(err)
+            return
+        self._show(data)
+
     # Asking Claude
 
     def _busy(self, busy: bool) -> None:
@@ -251,6 +329,23 @@ class RewriteDialog(QDialog):
 
     def request(self) -> None:
         ai = _ai_config()
+        if ai["mode"] == "chat":
+            self._clear()
+            self.warnings.hide()
+            self.notes.hide()
+            self.chat_panel.show()
+            self.prompt_box.setPlainText(build_chat_prompt(self.snapshot, self.diagnosis))
+            self.reply_box.clear()
+            self.status.setText(
+                "Ask Claude at claude.ai with the prompt below, then paste its reply. "
+                "No API key needed."
+            )
+            self.retry_button.setText("Paste another reply")
+            self._busy(False)
+            return
+        self.chat_panel.hide()
+        self.notes.show()
+        self.retry_button.setText("Try again")
         self.status.setText(f"Asking Claude ({ai['model']}) how to fix this note…")
         self.warnings.hide()
         self._clear()
@@ -283,6 +378,8 @@ class RewriteDialog(QDialog):
             self._failed(SuggestionError(f"Claude's suggestion didn't pass checks: {err} Try again."))
             return
         self.suggestion = suggestion
+        self.chat_panel.hide()
+        self.notes.show()
         what = {
             "keep": "Claude suggests keeping this note as it is.",
             "rewrite": "Claude suggests rewriting this note. Its cards keep their review history.",

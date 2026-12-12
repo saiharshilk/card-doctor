@@ -6,6 +6,7 @@ I/O itself (see claude.py) and never touches the collection (see apply.py).
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 
@@ -183,6 +184,70 @@ def build_user_message(snapshot: NoteSnapshot, diagnosis: Diagnosis | None) -> s
     return "\n".join(lines)
 
 
+CHAT_REPLY_FORMAT = """\
+Reply with only a JSON object in a ```json code block, with no other text. \
+Use exactly this shape:
+
+```json
+{{
+  "diagnosis": "why this card is hard, in one or two sentences",
+  "action": "keep, rewrite or split",
+  "notes": [
+    {{"fields": [{fields}]}}
+  ],
+  "explanation": "what your fix changes and why, in one or two sentences"
+}}
+```
+
+For "keep", use an empty "notes" list. For "rewrite", give exactly one note. \
+For "split", give two or more notes. Every note lists every field above."""
+
+
+def build_chat_prompt(snapshot: NoteSnapshot, diagnosis: Diagnosis | None) -> str:
+    """One message to paste into a chat app such as claude.ai, for people
+    without an API key. Same rules and card details as the API request, plus
+    the reply format spelled out, since a chat can't be held to a schema."""
+    fields = ", ".join(
+        json.dumps({"name": n, "value": "…"}, ensure_ascii=False) for n in snapshot.field_names
+    )
+    return "\n\n".join(
+        [
+            SYSTEM_PROMPT.strip(),
+            "Here is the card.",
+            build_user_message(snapshot, diagnosis),
+            CHAT_REPLY_FORMAT.format(fields=fields),
+        ]
+    )
+
+
+_FENCE = re.compile(r"```[a-zA-Z]*\s*(.*?)```", re.DOTALL)
+
+
+def extract_json(reply: str) -> dict:
+    """Find the suggestion in a pasted chat reply.
+
+    Accepts a ```json block, bare JSON, or JSON with chatter around it.
+    """
+    decoder = json.JSONDecoder()
+    texts = [m.group(1) for m in _FENCE.finditer(reply)] + [reply]
+    for text in texts:
+        for start, char in enumerate(text):
+            if char != "{":
+                continue
+            try:
+                obj, _ = decoder.raw_decode(text, start)
+            except ValueError:
+                continue
+            if isinstance(obj, dict) and "action" in obj:
+                return obj
+    if not reply.strip():
+        raise SuggestionError("Paste Claude's reply first.")
+    raise SuggestionError(
+        "Couldn't find the suggestion in that reply. Copy Claude's whole answer, "
+        "including the part in the code block."
+    )
+
+
 def _media(html: str) -> set[str]:
     return {a or b for a, b in _MEDIA.findall(html)}
 
@@ -210,8 +275,13 @@ def parse_suggestion(data: dict, snapshot: NoteSnapshot) -> Suggestion:
     known = set(snapshot.field_names)
     for i, raw in enumerate(raw_notes, 1):
         values: dict[str, str] = {}
-        for item in raw.get("fields", []):
+        items = raw.get("fields", [])
+        if isinstance(items, dict):  # chats sometimes write {"Front": "..."}
+            items = [{"name": k, "value": v} for k, v in items.items()]
+        for item in items:
             name, value = item.get("name"), item.get("value", "")
+            if not isinstance(value, str):
+                raise SuggestionError(f"Note {i} gives {name!r} a value that isn't text.")
             if name not in known:
                 raise SuggestionError(f"Note {i} uses a field this note type doesn't have: {name!r}.")
             values[name] = value
