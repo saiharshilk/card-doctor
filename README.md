@@ -125,7 +125,7 @@ The add-on calls the HTTP API with Python's standard library rather than Anthrop
 ## Roadmap
 Each step is meant to be one round of work:
 1. ~~**Rewrite suggestions**~~ (done in v0.2).
-2. **Meaning-based matching**: local embeddings to catch duplicates and confusables that use different words.
+2. **Meaning-based matching** (on hold): catch duplicates and confusables that use different words. Options considered: Claude judging shortlisted pairs (costs per scan, can miss pairs that share no words), or a local model (free per scan, but a large download Anki can't install for you).
 3. ~~**Keep confusable pairs apart**~~ (done in v0.3).
 4. **Read the real card templates** instead of assuming field order.
 5. **Progress tracking**: rescan later and show whether fixed cards actually got easier.
