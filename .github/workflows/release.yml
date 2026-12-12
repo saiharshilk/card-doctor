@@ -2,9 +2,13 @@ name: release
 
 # Publishes card_doctor.ankiaddon on the Releases page, as the file itself
 # (workflow artifacts always arrive zipped, and Anki can't install a zip
-# that contains the add-on). Either push a tag like v0.6.0, or publish a
-# release for one on GitHub, and this attaches the file.
+# that contains the add-on). Three ways to start it:
+#   - Actions tab -> release -> Run workflow: releases the version in
+#     pyproject.toml (tag v<version>), creating the tag if needed
+#   - push a tag like v0.6.0
+#   - publish a release on GitHub
 on:
+  workflow_dispatch:
   push:
     tags: ["v*"]
   release:
@@ -28,12 +32,15 @@ jobs:
       - name: Attach the add-on to the release
         env:
           GH_TOKEN: ${{ github.token }}
-          TAG: ${{ github.event.release.tag_name || github.ref_name }}
+          TAG: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
         run: |
+          if [ -z "$TAG" ]; then
+            TAG="v$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml)"
+          fi
           if gh release view "$TAG" > /dev/null 2>&1; then
             gh release upload "$TAG" dist/card_doctor.ankiaddon --clobber
           else
-            gh release create "$TAG" dist/card_doctor.ankiaddon \
+            gh release create "$TAG" dist/card_doctor.ankiaddon --target "$GITHUB_SHA" \
               --title "Card Doctor $TAG" \
               --notes "Download **card_doctor.ankiaddon** below, then in Anki choose Tools → Add-ons → Install from file… and restart Anki."
           fi
