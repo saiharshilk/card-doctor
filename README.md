@@ -4,7 +4,7 @@ An Anki add-on that finds the flashcards costing you the most review time, expla
 
 Most of the time lost in a big collection goes to a small number of bad cards: answers that are too long, lists, cloze cards that hide three things at once, near-duplicates, and pairs of cards that look almost the same but have different answers. Card Doctor ranks your cards by how much they cost you and tells you how to fix each one.
 
-**Status: early draft (v0.1).** It finds and explains problems. It does not edit cards yet. Suggested rewrites come in a later version (see the roadmap below).
+**Status: early draft (v0.2).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
 
 ![Worst cards tab](docs/worst-cards.png)
 
@@ -15,9 +15,24 @@ Most of the time lost in a big collection goes to a small number of bad cards: a
 3. Press **Scan**. Nothing in your collection changes.
 4. **Worst cards** tab: your cards ranked by pain score. Click a card to see why it scored high and how to fix it.
 5. **Look-alike cards** tab: duplicates, and confusable pairs (same question, different answer).
-6. **Open in Browser** opens the selected cards so you can edit them. **Tag for fixing** adds `CardDoctor::fix` to their notes so you can work through them later, including on your phone.
+6. **Suggest a fix (AI)…** asks Claude how to fix the selected card's note, then shows the change (see below).
+7. **Open in Browser** opens the selected cards so you can edit them. **Tag for fixing** adds `CardDoctor::fix` to their notes so you can work through them later, including on your phone.
 
 ![Look-alike cards tab](docs/look-alike-cards.png)
+
+### Suggest a fix (AI)
+
+![Suggest a fix window](docs/suggest-fix.png)
+
+Select a card and press **Suggest a fix (AI)…**. The first time, Card Doctor asks for your Anthropic API key (from [console.anthropic.com](https://console.anthropic.com/settings/keys)). Claude reads the note, its problems and your review history, and suggests one of three things:
+
+- **Keep**: the card is fine, or it can't be improved without more information.
+- **Rewrite**: the note is edited in place, so its cards keep their review history. For cloze notes this is often renumbering the blanks (`c1, c1, c1` → `c1, c2, c3`), which adds new cards that start as new.
+- **Split**: the note becomes two or more new notes in the same deck. The original is suspended and tagged `CardDoctor::split-original`, not deleted.
+
+You see a before/after view (removed words in red, added in green), can change anything in **Edit before applying**, and then press **Apply**, **Try again** or **Cancel**. **Apply** is one step in Anki's undo history (Edit → Undo). For a leech you can also give the card a fresh start: remove the leech tag and unsuspend it.
+
+**What is sent, and what it costs:** only the note you ask about (its fields, note type name, deck name, review statistics and the problems found) is sent to Anthropic's API, and only when you press the button. Usage is billed to your own Anthropic account. One suggestion typically costs a few cents with the default model (Claude Opus 5.5 at medium effort). The key is saved in the add-on's settings on your computer and is not synced to AnkiWeb.
 
 ## How it works
 
@@ -74,17 +89,26 @@ Comparing every card with every other card would be too slow, so cards are first
 ### 6. Show (`addon/ui.py`)
 A Qt window inside Anki. Scanning runs in the background so Anki stays responsive.
 
+### 7. Suggest a fix (`addon/engine/rewrite.py`, `addon/engine/claude.py`, `addon/apply.py`)
+1. **Snapshot** the note's fields exactly as they are now.
+2. **Ask Claude** with a fixed set of card-writing rules (one fact per card, minimal answers, and no new facts: it may only rework what is already on the card) and a strict JSON format, so the answer always has the same shape: a diagnosis, an action (keep, rewrite or split), the new notes, and an explanation. If a safety check declines the request, the API retries it on a fallback model automatically.
+3. **Check the answer** before showing it. It must use only real field names, can't leave the first field empty, must keep cloze deletions on cloze notes, and gets a warning if it drops an image or sound.
+4. **Show** a word-level before/after view and an editable copy. Your edits are checked again before applying.
+5. **Apply** as one undoable step. If the note was edited meanwhile, it refuses rather than overwrite your edit. Rewritten notes are tagged `CardDoctor::rewritten`, split ones `CardDoctor::from-split`.
+
+The add-on calls the HTTP API with Python's standard library rather than Anthropic's SDK, because Anki add-ons ship as a plain zip without an installer and the SDK needs compiled packages that differ per operating system.
+
 ## Settings
 **Tools → Add-ons → Card Doctor → Config.** Every threshold above can be changed; see [`addon/config.md`](addon/config.md).
 
-## Known limits in v0.1
+## Known limits in v0.2
 - For standard note types, it assumes field 1 is the front and field 2 is the back (and swaps them for reverse cards). Note types with unusual templates may be read wrongly.
 - Look-alike detection compares words, not meaning, so "heart attack" and "myocardial infarction" are not matched yet.
-- It suggests fixes but does not write them.
+- AI suggestions work one card at a time. There's no batch mode yet.
 
 ## Roadmap
 Each step is meant to be one round of work:
-1. **Rewrite suggestions**: send a bad card to an AI model (your own API key, or a local model) and get a proposed rewrite or split, shown as a before/after you accept or reject.
+1. ~~**Rewrite suggestions**~~ (done in v0.2).
 2. **Meaning-based matching**: local embeddings to catch duplicates and confusables that use different words.
 3. **Keep confusable pairs apart**: an option to stop confusable cards from showing on the same day.
 4. **Read the real card templates** instead of assuming field order.
@@ -103,6 +127,8 @@ Install the built file in Anki with **Tools → Add-ons → Install from file…
 Layout:
 - `addon/engine/`: the analysis. Plain Python, no Anki imports, fully tested.
 - `addon/ui.py`, `addon/__init__.py`: the Anki window and menu item.
+- `addon/rewrite_ui.py`: the Suggest a fix window and AI settings.
+- `addon/apply.py`: writes an accepted fix into the collection, as one undoable step.
 - `tests/`: unit tests, plus one end-to-end test against a real Anki collection.
 
 Requires Anki 23.10 or newer.

@@ -13,3 +13,8 @@
 ```
 
 Available keys and defaults: `long_answer_words` 25, `long_question_words` 60, `list_items` 4, `min_cloze_context_words` 3, `max_blanks_per_card` 2, `max_clozes_per_note` 8, `min_reviews` 4, `high_again_rate` 0.3, `slow_seconds` 25, `high_difficulty` 8.5, `duplicate_threshold` 0.85, `confusable_question_threshold` 0.6, `confusable_answer_max` 0.3, `max_group_size` 60.
+
+**ai**: settings for "Suggest a fix (AI)". Easier to change from the **AI settings…** button in the Card Doctor window.
+- `api_key`: your Anthropic API key (console.anthropic.com). If empty, the `ANTHROPIC_API_KEY` environment variable is used. Stored only on this computer.
+- `model`: the Claude model to use. Default `claude-opus-5-5`.
+- `effort`: how hard the model thinks: `low`, `medium` (default), `high`, `xhigh` or `max`. Higher is slower and costs more.

@@ -59,3 +59,86 @@ def test_real_collection_end_to_end(col):
     assert worst.card.card_id == triad.card_id
     assert {"many-blanks", "high-again-rate", "high-difficulty"} <= {f.code for f in worst.findings}
     assert [p.kind for p in report.pairs] == ["confusable"]
+
+
+# Applying suggestions -------------------------------------------------------
+
+from addon.apply import (  # noqa: E402
+    FROM_SPLIT_TAG,
+    REWRITTEN_TAG,
+    SPLIT_ORIGINAL_TAG,
+    NoteChangedError,
+    apply_suggestion,
+    snapshot_note,
+)
+from addon.engine.rewrite import Suggestion  # noqa: E402
+
+
+def first_card(col, search):
+    return col.find_cards(search)[0]
+
+
+def test_rewrite_keeps_history_and_undoes(col):
+    add(col, "Basic", "Anatomy", "List the cranial nerves", "olfactory, optic, oculomotor")
+    col.decks.select(col.decks.id("Anatomy"))
+    review_everything(col, fail_if="nothing")
+    cid = first_card(col, "deck:Anatomy")
+    reviews_before = col.db.scalar("select count() from revlog where cid = ?", cid)
+
+    snap = snapshot_note(col, cid)
+    assert snap.field_names == ["Front", "Back"] and snap.deck == "Anatomy"
+    fix = Suggestion("rewrite", "", "", [{"Front": "Cranial nerve I?", "Back": "Olfactory"}])
+    apply_suggestion(col, snap, fix)
+
+    note = col.get_note(snap.note_id)
+    assert note["Front"] == "Cranial nerve I?" and note.has_tag(REWRITTEN_TAG)
+    assert col.find_cards("deck:Anatomy") == [cid]  # same card, history kept
+    assert col.db.scalar("select count() from revlog where cid = ?", cid) == reviews_before
+
+    col.undo()
+    assert col.get_note(snap.note_id)["Front"] == "List the cranial nerves"
+    assert not col.get_note(snap.note_id).has_tag(REWRITTEN_TAG)
+
+
+def test_split_adds_notes_and_suspends_original_in_one_undo(col):
+    add(col, "Basic", "Anatomy", "List the cranial nerves", "olfactory, optic")
+    cid = first_card(col, "deck:Anatomy")
+    snap = snapshot_note(col, cid)
+    fix = Suggestion("split", "", "", [
+        {"Front": "Cranial nerve I?", "Back": "Olfactory"},
+        {"Front": "Cranial nerve II?", "Back": "Optic"},
+    ])
+    apply_suggestion(col, snap, fix)
+
+    assert len(col.find_notes(f"tag:{FROM_SPLIT_TAG} deck:Anatomy")) == 2
+    assert col.get_note(snap.note_id).has_tag(SPLIT_ORIGINAL_TAG)
+    assert col.get_card(cid).queue == -1  # suspended
+
+    col.undo()
+    assert col.find_notes(f"tag:{FROM_SPLIT_TAG}") == []
+    assert col.get_card(cid).queue != -1
+
+
+def test_fresh_start_clears_leech(col):
+    add(col, "Basic", "Anatomy", "Q", "A")
+    cid = first_card(col, "deck:Anatomy")
+    note = col.get_card(cid).note()
+    note.add_tag("leech")
+    col.update_note(note)
+    col.sched.suspend_cards([cid])
+    snap = snapshot_note(col, cid)
+    apply_suggestion(col, snap, Suggestion("rewrite", "", "", [{"Front": "Q2", "Back": "A"}]),
+                     fresh_start=True)
+    assert not col.get_note(snap.note_id).has_tag("leech")
+    assert col.get_card(cid).queue != -1
+
+
+def test_refuses_to_overwrite_a_note_edited_meanwhile(col):
+    add(col, "Basic", "Anatomy", "Q", "A")
+    cid = first_card(col, "deck:Anatomy")
+    snap = snapshot_note(col, cid)
+    note = col.get_card(cid).note()
+    note["Back"] = "edited by hand"
+    col.update_note(note)
+    with pytest.raises(NoteChangedError):
+        apply_suggestion(col, snap, Suggestion("rewrite", "", "", [{"Front": "Q2", "Back": "A"}]))

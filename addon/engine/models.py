@@ -26,6 +26,8 @@ class CardRecord:
     difficulty: float | None = None  # FSRS difficulty, 1 (easy) to 10 (hard)
     stability: float | None = None  # FSRS stability, in days
     tags: list[str] = field(default_factory=list)
+    deck_id: int = 0
+    ord: int = 0  # which card of its note this is (0 = first)
     # Cloze-only details, filled by the collector.
     cloze_count_in_card: int = 0  # deletions hidden at once on this card
     cloze_numbers_in_note: int = 0  # distinct c1, c2, ... on the note

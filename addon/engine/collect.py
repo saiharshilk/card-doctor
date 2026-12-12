@@ -91,6 +91,8 @@ def collect_cards(col, search: str = "-is:suspended -is:new") -> list[CardRecord
 
         record = _build_record(cid, nid, deck_names[did], name, nt, ord_, fields, tags)
         record.lapses = lapses
+        record.deck_id = did
+        record.ord = ord_
         record.difficulty, record.stability = _fsrs_state(data)
         record.review_count, record.again_count, record.total_time_ms = reviews.get(cid, (0, 0, 0))
         records.append(record)

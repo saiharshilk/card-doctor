@@ -10,6 +10,7 @@ from aqt.operations import QueryOp
 from aqt.operations.tag import add_tags_to_notes
 from aqt.qt import (
     QAbstractItemView,
+    QColor,
     QDialog,
     QHBoxLayout,
     QHeaderView,
@@ -26,7 +27,8 @@ from aqt.qt import (
 )
 from aqt.utils import tooltip
 
-from .engine import Diagnosis, Report, SimilarPair, analyze, collect_cards
+from .engine import Diagnosis, Report, analyze, collect_cards
+from .rewrite_ui import AISettingsDialog, suggest_fix
 
 FIX_TAG = "CardDoctor::fix"
 ADDON = __name__.split(".")[0]
@@ -111,11 +113,18 @@ class CardDoctorDialog(QDialog):
         open_button.clicked.connect(self.open_in_browser)
         tag_button = QPushButton(f"Tag for fixing ({FIX_TAG})")
         tag_button.clicked.connect(self.tag_selected)
+        fix_button = QPushButton("Suggest a fix (AI)…")
+        fix_button.setToolTip("Ask Claude to rewrite or split the selected card's note")
+        fix_button.clicked.connect(self.suggest_fix)
+        settings_button = QPushButton("AI settings…")
+        settings_button.clicked.connect(lambda: AISettingsDialog(self).exec())
         close_button = QPushButton("Close")
         close_button.clicked.connect(self.close)
+        buttons.addWidget(fix_button)
         buttons.addWidget(open_button)
         buttons.addWidget(tag_button)
         buttons.addStretch(1)
+        buttons.addWidget(settings_button)
         buttons.addWidget(close_button)
         layout.addLayout(buttons)
 
@@ -292,6 +301,27 @@ class CardDoctorDialog(QDialog):
             return
         search = "cid:" + ",".join(str(i) for i in ids)
         aqt.dialogs.open("Browser", mw, search=(search,))
+
+    def suggest_fix(self) -> None:
+        ids = self._selected_card_ids()
+        if not ids:
+            tooltip("Select a card first.", parent=self)
+            return
+        card_id = ids[0]
+        suggest_fix(self, card_id, self.by_id.get(card_id), lambda: self._mark_fixed(card_id))
+
+    def _mark_fixed(self, card_id: int) -> None:
+        """Grey out a fixed card's row until the next scan."""
+        table = self.cards_table
+        for row in range(table.rowCount()):
+            item = table.item(row, 0)
+            if item and item.data(Qt.ItemDataRole.UserRole) == card_id:
+                for col in range(table.columnCount()):
+                    cell = table.item(row, col)
+                    if cell:
+                        cell.setForeground(QColor("#888"))
+                table.item(row, 5).setText("✓ fixed (scan again to re-check)")
+                break
 
     def tag_selected(self) -> None:
         ids = self._selected_card_ids()
