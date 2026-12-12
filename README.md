@@ -8,6 +8,13 @@ Most of the time lost in a big collection goes to a small number of bad cards: a
 
 ![Worst cards tab](docs/worst-cards.png)
 
+## Install
+
+1. Open the [latest release](https://github.com/saiharshilk/card-doctor/releases/latest) and download **card_doctor.ankiaddon**.
+2. In Anki: **Tools → Add-ons → Install from file…**, choose that file, then restart Anki.
+
+Requires Anki 23.10 or newer. Don't use the files on the Actions tab: GitHub zips them, and Anki shows "Invalid add-on manifest" for a zip. If you already have one, unzip it first and install the `card_doctor.ankiaddon` inside.
+
 ## How to use it
 
 1. Open **Tools → Card Doctor…**

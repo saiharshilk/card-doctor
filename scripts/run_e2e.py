@@ -15,6 +15,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,7 +25,18 @@ def main() -> int:
     base = Path(tempfile.mkdtemp(prefix="card-doctor-e2e-"))
     addons = base / "addons21"
     addons.mkdir()
-    shutil.copytree(ROOT / "addon", addons / "card_doctor", ignore=shutil.ignore_patterns("__pycache__", "meta.json"))
+    # Install from the built .ankiaddon, so a broken package fails here.
+    subprocess.run([sys.executable, str(ROOT / "scripts" / "build.py")], check=True)
+    package = ROOT / "dist" / "card_doctor.ankiaddon"
+    subprocess.run([sys.executable, "-c", (
+        "import sys, types, zipfile; from aqt.addons import AddonManager;"
+        "stub = types.SimpleNamespace(_manifest_schema=AddonManager._manifest_schema);"
+        f"z = zipfile.ZipFile({str(package)!r});"
+        "m = AddonManager.readManifestFile(stub, z);"
+        "sys.exit(0 if m.get('package') == 'card_doctor' else 'Anki rejects the package manifest')"
+    )], env=dict(os.environ, QT_QPA_PLATFORM="offscreen"), check=True)
+    with zipfile.ZipFile(package) as z:
+        z.extractall(addons / "card_doctor")
     shutil.copytree(ROOT / "tests" / "e2e" / "driver_addon", addons / "zz_driver")
     out = base / "result.json"
     env = dict(os.environ, DRIVER_OUT=str(out), QT_QPA_PLATFORM="offscreen",
