@@ -12,7 +12,7 @@ from collections.abc import Sequence
 from datetime import datetime
 
 from .engine.apart import PREFIX, choose_group, group_tag, groups_of
-from .engine.progress import fix_tag
+from .engine.progress import fix_tag, parse_fix_tag
 
 
 def group_for(col, note_ids: Sequence[int]) -> str:
@@ -40,13 +40,38 @@ def link_notes(col, note_ids: Sequence[int]) -> str:
 
 
 def unlink_notes(col, note_ids: Sequence[int]):
-    """Take these notes out of every keep-apart group."""
-    tags = set()
+    """Take these notes out of every keep-apart group, as one undo step.
+
+    A note left alone in a group is taken out too, since one note can't be
+    kept apart from anything. Notes that end up in no group also lose their
+    keep-apart fix tags, so the Progress tab stops counting a link that no
+    longer exists. Returns None if none of the notes was in a group.
+    """
+    note_ids = sorted(set(note_ids))
+    groups = set()
     for nid in note_ids:
-        tags |= {group_tag(g) for g in groups_of(col.get_note(nid).tags)}
-    if not tags:
+        groups |= groups_of(col.get_note(nid).tags)
+    if not groups:
         return None
-    return col.tags.bulk_remove(list(note_ids), " ".join(sorted(tags)))
+    point = col.add_custom_undo_entry("Card Doctor: Stop keeping apart")
+    col.tags.bulk_remove(note_ids, " ".join(sorted(group_tag(g) for g in groups)))
+    touched = set(note_ids)
+    for g in sorted(groups):
+        left = list(col.find_notes(f'"tag:{group_tag(g)}"'))
+        if len(left) == 1:
+            col.tags.bulk_remove(left, group_tag(g))
+            touched |= set(left)
+    by_tags: dict[str, list[int]] = {}
+    for nid in sorted(touched):
+        tags = col.get_note(nid).tags
+        if groups_of(tags):
+            continue  # still kept apart from other notes
+        fixes = sorted(t for t in tags if (parse_fix_tag(t) or ("",))[0] == "apart")
+        if fixes:
+            by_tags.setdefault(" ".join(fixes), []).append(nid)
+    for tags, nids in by_tags.items():
+        col.tags.bulk_remove(nids, tags)
+    return col.merge_undo_entries(point)
 
 
 def partners_due_today(col, card) -> list[int]:
