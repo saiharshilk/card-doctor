@@ -1,4 +1,10 @@
-from addon.engine.text import cloze_numbers, content_tokens, render_cloze, strip_html
+from addon.engine.text import (
+    cloze_numbers,
+    content_tokens,
+    render_cloze,
+    strip_html,
+    without_cloze_markup,
+)
 
 
 def test_strip_html_keeps_line_breaks_and_drops_media():
@@ -20,3 +26,7 @@ def test_render_cloze_hides_only_the_active_number():
 def test_cloze_numbers_and_tokens():
     assert cloze_numbers("{{c1::a}} {{c3::b}} {{c1::c}}") == {1, 3}
     assert content_tokens("The mitochondria is the powerhouse") == {"mitochondria", "powerhouse"}
+
+
+def test_without_cloze_markup():
+    assert without_cloze_markup("{{c1::Paris::city}} is in {{c2::France}}") == "Paris is in France"

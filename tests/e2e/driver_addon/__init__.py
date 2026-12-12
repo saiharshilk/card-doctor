@@ -12,6 +12,8 @@ import traceback
 from aqt import gui_hooks, mw
 from aqt.qt import QTimer
 
+dialog = None
+
 OUT = os.environ["DRIVER_OUT"]
 log: dict = {"steps": {}}
 
@@ -92,8 +94,34 @@ def after_undo():
     record("after_undo", queues=queues())
     from card_doctor.ui import CardDoctorDialog
 
-    CardDoctorDialog().show()
+    global dialog
+    dialog = CardDoctorDialog()
+    dialog.show()
+    dialog.search.setText("deck:Neuro")
+    dialog.scan()
     record("card_doctor_window", opened=True)
+    QTimer.singleShot(4000, after_scan)
+
+
+@guarded
+def after_scan():
+    panel = dialog.progress
+    rows = [
+        [panel.table.item(r, c).text() for c in range(panel.table.columnCount())]
+        for r in range(panel.table.rowCount())
+    ]
+    record(
+        "after_scan",
+        status=dialog.status.text(),
+        progress_rows=rows,
+        progress_tab=dialog.tabs.tabText(2),
+        saved_scans=mw.col.get_config("cardDoctorScans", []),
+    )
+    shots = os.environ.get("DRIVER_SHOTS")
+    if shots:
+        dialog.tabs.setCurrentIndex(2)
+        dialog.grab().save(os.path.join(shots, "e2e-progress.png"))
+    dialog.close()
     mw.unloadProfileAndExit()
 
 

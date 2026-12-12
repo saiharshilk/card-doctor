@@ -69,6 +69,11 @@ def render_cloze(text: str, ord_: int) -> tuple[str, str, list[str]]:
     return question, " / ".join(hidden), hidden
 
 
+def without_cloze_markup(text: str) -> str:
+    """'{{c1::Paris::city}} is…' -> 'Paris is…', for previews."""
+    return _CLOZE.sub(lambda m: m.group(2), text)
+
+
 def jaccard(a: set[str], b: set[str]) -> float:
     if not a and not b:
         return 1.0

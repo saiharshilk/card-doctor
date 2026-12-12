@@ -56,6 +56,11 @@ def main() -> int:
         "undo step is still 'Answer Card'": steps["after_answer"]["undo_label"] == "Answer Card",
         "one undo restores every card": set(steps["after_undo"]["queues"].values()) == {0},
         "Card Doctor window opens": steps.get("card_doctor_window", {}).get("opened") is True,
+        "a scan runs in real Anki": steps.get("after_scan", {}).get("status", "").startswith("Checked 3 cards"),
+        "Progress tab lists the keep-apart link": any(
+            row[1] == "Kept apart" for row in steps.get("after_scan", {}).get("progress_rows", [])
+        ),
+        "the scan is saved in the collection": len(steps.get("after_scan", {}).get("saved_scans", [])) == 1,
     }
     for name, ok in checks.items():
         print(("PASS " if ok else "FAIL ") + name)

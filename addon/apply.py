@@ -6,11 +6,11 @@ Uses Anki's collection API but not its GUI, so it can be tested with the
 
 from __future__ import annotations
 
+from datetime import datetime
+
+from .engine.progress import fix_tag, from_split_tag
 from .engine.rewrite import NoteSnapshot, Suggestion
 
-REWRITTEN_TAG = "CardDoctor::rewritten"
-SPLIT_ORIGINAL_TAG = "CardDoctor::split-original"
-FROM_SPLIT_TAG = "CardDoctor::from-split"
 FIX_TAG = "CardDoctor::fix"
 CLOZE_TYPE = 1
 
@@ -48,6 +48,7 @@ def apply_suggestion(
     rewrite: edits the note in place, so its cards keep their review history.
     split: adds the new notes to the same deck, then suspends the original and
            tags it, rather than deleting it, so nothing is lost.
+    Both leave a dated CardDoctor::fixed:: tag so progress can be measured.
     fresh_start: also remove the leech tag and unsuspend the note's cards.
     """
     if suggestion.action not in ("rewrite", "split") or not suggestion.notes:
@@ -58,6 +59,7 @@ def apply_suggestion(
             "This note was edited after the suggestion was made. Ask again to get a fresh one."
         )
 
+    now = datetime.now()
     label = "Rewrite card" if suggestion.action == "rewrite" else "Split card"
     undo_point = col.add_custom_undo_entry(f"Card Doctor: {label}")
 
@@ -65,21 +67,26 @@ def apply_suggestion(
         for name, value in suggestion.notes[0].items():
             note[name] = value
         note.remove_tag(FIX_TAG)
-        note.add_tag(REWRITTEN_TAG)
+        note.add_tag(fix_tag("rewrite", now))
         if fresh_start:
             note.remove_tag("leech")
             col.sched.unsuspend_cards(note.card_ids())
         col.update_note(note)
     else:
-        keep_tags = [t for t in note.tags if t.lower() not in ("leech", FIX_TAG.lower())]
+        # New notes keep the user's own tags, but not leech or any Card Doctor
+        # bookkeeping (fix history, keep-apart links) from the original.
+        keep_tags = [
+            t for t in note.tags
+            if t.lower() != "leech" and not t.lower().startswith("carddoctor::")
+        ]
         for values in suggestion.notes:
             new = col.new_note(note.note_type())
             for name, value in values.items():
                 new[name] = value
-            new.tags = keep_tags + [FROM_SPLIT_TAG]
+            new.tags = keep_tags + [from_split_tag(now)]
             col.add_note(new, snapshot.deck_id)
         note.remove_tag(FIX_TAG)
-        note.add_tag(SPLIT_ORIGINAL_TAG)
+        note.add_tag(fix_tag("split", now))
         col.update_note(note)
         col.sched.suspend_cards(note.card_ids())
 

@@ -4,7 +4,7 @@ An Anki add-on that finds the flashcards costing you the most review time, expla
 
 Most of the time lost in a big collection goes to a small number of bad cards: answers that are too long, lists, cloze cards that hide three things at once, near-duplicates, and pairs of cards that look almost the same but have different answers. Card Doctor ranks your cards by how much they cost you and tells you how to fix each one.
 
-**Status: early draft (v0.3).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
+**Status: early draft (v0.4).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
 
 ![Worst cards tab](docs/worst-cards.png)
 
@@ -16,7 +16,8 @@ Most of the time lost in a big collection goes to a small number of bad cards: a
 4. **Worst cards** tab: your cards ranked by pain score. Click a card to see why it scored high and how to fix it.
 5. **Look-alike cards** tab: duplicates, and confusable pairs (same question, different answer). Select pairs and press **Keep apart** so they're never reviewed on the same day (see below).
 6. **Suggest a fix (AI)…** asks Claude how to fix the selected card's note, then shows the change (see below).
-7. **Open in Browser** opens the selected cards so you can edit them. **Tag for fixing** adds `CardDoctor::fix` to their notes so you can work through them later, including on your phone.
+7. **Open in Browser** opens the selected cards so you can edit them. **Tag for fixing** adds `CardDoctor::fix` to their notes so you can work through them later, including on your phone. When you've edited one yourself, select it and press **Mark as fixed** so its progress is tracked.
+8. **Progress** tab: whether the cards you fixed actually got easier (see below).
 
 ![Look-alike cards tab](docs/look-alike-cards.png)
 
@@ -32,6 +33,24 @@ Cards that look alike but have different answers (drug of choice in *children* v
 - **Undo a link:** **Stop keeping apart** on the Look-alike tab, or the same item in the Browser's right-click menu.
 - **Pause it:** set `keep_apart_enabled` to `false` in the add-on's config.
 
+### Progress: did the fixes work?
+
+![Progress tab](docs/progress.png)
+
+Every fix is recorded with its date: an applied AI suggestion, a keep-apart link, or **Mark as fixed** after you edit a card yourself. Each scan then compares each fixed card's reviews **before** the fix with its reviews **since**:
+
+- **Again**: the share of reviews where you pressed Again.
+- **Seconds per review**: how long each review took.
+- **Result**: *easier* if the Again rate fell by 10 points or more, or reviews got at least 20% faster without more Agains. *Harder* if the Again rate rose by 10 points or more. Otherwise *about the same*. It waits for 3 reviews on each side before judging.
+
+For a split, the original note's reviews are compared with all the new notes' reviews together. The summary also estimates the review time saved so far: for each judged fix, (old seconds per review − new seconds per review) × reviews since.
+
+At the bottom, each scan of the same search is listed with its count of problem cards (pain 30+) and severe ones (60+), so you can see the trend.
+
+This is a rough guide, not a controlled experiment. Cards also get easier as you learn them, so some improvement would have happened anyway.
+
+**Where it's stored:** each fix is a dated tag on the notes it touched, such as `CardDoctor::fixed::rewrite::20261212-153000` (splits also put `CardDoctor::from-split::<date>` on the new notes). Tags sync, so progress works on any computer, and undoing a fix removes its tag. Scan summaries (the last 30) are kept in the collection's settings, a few kilobytes at most.
+
 ### Suggest a fix (AI)
 
 ![Suggest a fix window](docs/suggest-fix.png)
@@ -39,8 +58,8 @@ Cards that look alike but have different answers (drug of choice in *children* v
 Select a card and press **Suggest a fix (AI)…**. The first time, Card Doctor asks for your Anthropic API key (from [console.anthropic.com](https://console.anthropic.com/settings/keys)). Claude reads the note, its problems and your review history, and suggests one of three things:
 
 - **Keep**: the card is fine, or it can't be improved without more information.
-- **Rewrite**: the note is edited in place, so its cards keep their review history. For cloze notes this is often renumbering the blanks (`c1, c1, c1` → `c1, c2, c3`), which adds new cards that start as new.
-- **Split**: the note becomes two or more new notes in the same deck. The original is suspended and tagged `CardDoctor::split-original`, not deleted.
+- **Rewrite**: the note is edited in place, so its cards keep their review history. It's tagged `CardDoctor::fixed::rewrite::<date>`. For cloze notes this is often renumbering the blanks (`c1, c1, c1` → `c1, c2, c3`), which adds new cards that start as new.
+- **Split**: the note becomes two or more new notes in the same deck. The original is suspended and tagged `CardDoctor::fixed::split::<date>`, not deleted.
 
 You see a before/after view (removed words in red, added in green), can change anything in **Edit before applying**, and then press **Apply**, **Try again** or **Cancel**. **Apply** is one step in Anki's undo history (Edit → Undo). For a leech you can also give the card a fresh start: remove the leech tag and unsuspend it.
 
@@ -106,17 +125,20 @@ A Qt window inside Anki. Scanning runs in the background so Anki stays responsiv
 2. **Ask Claude** with a fixed set of card-writing rules (one fact per card, minimal answers, and no new facts: it may only rework what is already on the card) and a strict JSON format, so the answer always has the same shape: a diagnosis, an action (keep, rewrite or split), the new notes, and an explanation. If a safety check declines the request, the API retries it on a fallback model automatically.
 3. **Check the answer** before showing it. It must use only real field names, can't leave the first field empty, must keep cloze deletions on cloze notes, and gets a warning if it drops an image or sound.
 4. **Show** a word-level before/after view and an editable copy. Your edits are checked again before applying.
-5. **Apply** as one undoable step. If the note was edited meanwhile, it refuses rather than overwrite your edit. Rewritten notes are tagged `CardDoctor::rewritten`, split ones `CardDoctor::from-split`.
+5. **Apply** as one undoable step. If the note was edited meanwhile, it refuses rather than overwrite your edit. Fixes leave dated `CardDoctor::fixed::` tags so the Progress tab can measure them.
 
 ### 8. Keep apart (`addon/engine/apart.py`, `addon/keep_apart.py`, `addon/hooks.py`)
 After Anki saves an answer, `hooks.py` gets the card, and `keep_apart.py` searches for cards on other notes that share one of its `CardDoctor::apart::` tags and are new or due for review today. It buries them as scheduler-buried (the same kind as sibling burying, cleared automatically the next day), then merges that bury into the answer's undo step.
+
+### 9. Progress (`addon/engine/progress.py`, `addon/progress_store.py`, `addon/progress_ui.py`)
+On each scan, `progress_store.py` finds notes with `CardDoctor::fixed::` or `CardDoctor::from-split::` tags. Notes fixed in the same action share a timestamp, so they're grouped into one fix. It then reads their graded reviews from the review log, and `progress.py` splits them at the fix time and judges each fix. The scan's summary is appended to the scan history in the collection settings.
 
 The add-on calls the HTTP API with Python's standard library rather than Anthropic's SDK, because Anki add-ons ship as a plain zip without an installer and the SDK needs compiled packages that differ per operating system.
 
 ## Settings
 **Tools → Add-ons → Card Doctor → Config.** Every threshold above can be changed; see [`addon/config.md`](addon/config.md).
 
-## Known limits in v0.3
+## Known limits in v0.4
 - For standard note types, it assumes field 1 is the front and field 2 is the back (and swaps them for reverse cards). Note types with unusual templates may be read wrongly.
 - Look-alike detection compares words, not meaning, so "heart attack" and "myocardial infarction" are not matched yet.
 - AI suggestions work one card at a time. There's no batch mode yet.
@@ -128,7 +150,7 @@ Each step is meant to be one round of work:
 2. **Meaning-based matching** (on hold): catch duplicates and confusables that use different words. Options considered: Claude judging shortlisted pairs (costs per scan, can miss pairs that share no words), or a local model (free per scan, but a large download Anki can't install for you).
 3. ~~**Keep confusable pairs apart**~~ (done in v0.3).
 4. **Read the real card templates** instead of assuming field order.
-5. **Progress tracking**: rescan later and show whether fixed cards actually got easier.
+5. ~~**Progress tracking**~~ (done in v0.4).
 
 ## Development
 
@@ -144,7 +166,7 @@ To test inside the real Anki app (offscreen, no display needed), install `pip in
 python scripts/run_e2e.py
 ```
 
-It starts Anki with Card Doctor installed, reviews linked cards through Anki's own reviewer, undoes, opens the Card Doctor window, and prints PASS or FAIL for each check.
+It starts Anki with Card Doctor installed, reviews linked cards through Anki's own reviewer, undoes, opens the Card Doctor window, runs a scan, checks the Progress tab, and prints PASS or FAIL for each check.
 
 Install the built file in Anki with **Tools → Add-ons → Install from file…**. Or, while developing, symlink the `addon/` folder into Anki's `addons21` folder.
 
@@ -154,6 +176,7 @@ Layout:
 - `addon/rewrite_ui.py`: the Suggest a fix window and AI settings.
 - `addon/apply.py`: writes an accepted fix into the collection, as one undoable step.
 - `addon/keep_apart.py`, `addon/hooks.py`: links look-alike notes and buries them after a review; menu, reviewer and Browser hooks.
+- `addon/progress_store.py`, `addon/progress_ui.py`: fix history, before/after measurement and the Progress tab.
 - `tests/`: unit tests, tests against a real Anki collection, and `tests/e2e/`, an add-on that drives a real Anki window.
 
 Requires Anki 23.10 or newer.

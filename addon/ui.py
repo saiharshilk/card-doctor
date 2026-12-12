@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import html
+from datetime import datetime
 
 import aqt
 from aqt import mw
@@ -31,6 +32,10 @@ from aqt.utils import tooltip
 from .engine import Diagnosis, Report, analyze, collect_cards
 from .engine.apart import kept_apart
 from .keep_apart import link_op, unlink_notes
+from .engine.progress import scan_entry, scans_for
+from .engine.text import strip_html, without_cloze_markup
+from .progress_store import load_scans, mark_fixed_op, measure_fixes, save_scan
+from .progress_ui import ProgressPanel
 from .rewrite_ui import AISettingsDialog, suggest_fix
 
 FIX_TAG = "CardDoctor::fix"
@@ -121,6 +126,8 @@ class CardDoctorDialog(QDialog):
         pairs_layout.addWidget(self.pairs_table)
         self.pairs_page = pairs_page
         self.tabs.addTab(pairs_page, "Look-alike cards")
+        self.progress = ProgressPanel()
+        self.tabs.addTab(self.progress, "Progress")
         self.tabs.currentChanged.connect(self._show_details)
 
         self.details = QTextBrowser()
@@ -145,6 +152,12 @@ class CardDoctorDialog(QDialog):
         buttons.addWidget(fix_button)
         buttons.addWidget(open_button)
         buttons.addWidget(tag_button)
+        fixed_button = QPushButton("Mark as fixed")
+        fixed_button.setToolTip(
+            "Record that you fixed the selected cards yourself, so the Progress tab tracks them"
+        )
+        fixed_button.clicked.connect(self.mark_fixed)
+        buttons.addWidget(fixed_button)
         buttons.addStretch(1)
         buttons.addWidget(settings_button)
         buttons.addWidget(close_button)
@@ -169,12 +182,28 @@ class CardDoctorDialog(QDialog):
         self.scan_button.setEnabled(False)
         self.status.setText("Scanning…")
 
-        def work(col) -> Report:
-            return analyze(collect_cards(col, search), cfg.get("thresholds"))
+        def work(col):
+            report = analyze(collect_cards(col, search), cfg.get("thresholds"))
+            results = measure_fixes(col)
+            nids = {n for r in results for n in r.event.note_ids}
+            previews = {}
+            if nids:
+                id_list = ",".join(map(str, nids))
+                for nid, flds in col.db.all(f"select id, flds from notes where id in ({id_list})"):
+                    previews[nid] = _preview(
+                        strip_html(without_cloze_markup(flds.split("\x1f")[0])), 70
+                    )
+            return report, results, previews
 
-        def done(report: Report) -> None:
+        def done(out) -> None:
+            report, results, previews = out
             self.scan_button.setEnabled(True)
             self._fill(report)
+            entry = scan_entry(datetime.now(), search, (d.pain for d in report.diagnoses))
+            earlier = scans_for(load_scans(mw.col), search)
+            save_scan(mw.col, entry)
+            self.progress.set_data(results, previews, earlier, entry)
+            self.tabs.setTabText(2, f"Progress ({len(results)})" if results else "Progress")
 
         def failed(err: Exception) -> None:
             self.scan_button.setEnabled(True)
@@ -261,7 +290,9 @@ class CardDoctorDialog(QDialog):
                 ids.append(int(item.data(Qt.ItemDataRole.UserRole)))
         return ids
 
-    def _show_details(self) -> None:
+    def _show_details(self, *_args) -> None:
+        # The Progress tab has no per-card details; give it the space.
+        self.details.setVisible(self.tabs.currentWidget() is not self.progress)
         ids = self._selected_card_ids()
         if not ids or ids[0] not in self.by_id:
             self.details.clear()
@@ -417,6 +448,24 @@ class CardDoctorDialog(QDialog):
                         cell.setForeground(QColor("#888"))
                 table.item(row, 5).setText("✓ fixed (scan again to re-check)")
                 break
+
+    def mark_fixed(self) -> None:
+        ids = self._selected_card_ids()
+        note_ids = sorted({self.by_id[i].card.note_id for i in ids if i in self.by_id})
+        if not note_ids:
+            tooltip("Select the cards you fixed first.", parent=self)
+            return
+
+        def done(_changes) -> None:
+            for cid in ids:
+                self._mark_fixed(cid)
+            tooltip(
+                f"Recorded {len(note_ids)} fix{'es' if len(note_ids) > 1 else ''}. "
+                "Scan again later to see the effect.",
+                parent=self,
+            )
+
+        CollectionOp(self, lambda col: mark_fixed_op(col, note_ids)).success(done).run_in_background()
 
     def tag_selected(self) -> None:
         ids = self._selected_card_ids()

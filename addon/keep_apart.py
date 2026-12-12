@@ -9,8 +9,10 @@ GUI), so it can be tested with the `anki` package.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 
 from .engine.apart import PREFIX, choose_group, group_tag, groups_of
+from .engine.progress import fix_tag
 
 
 def group_for(col, note_ids: Sequence[int]) -> str:
@@ -21,14 +23,19 @@ def group_for(col, note_ids: Sequence[int]) -> str:
 
 
 def link_op(col, note_ids: Sequence[int]):
-    """Put these notes in one keep-apart group. Returns Anki's OpChanges."""
-    return col.tags.bulk_add(sorted(set(note_ids)), group_tag(group_for(col, note_ids)))
+    """Put these notes in one keep-apart group. Returns Anki's OpChanges.
+
+    Also adds a dated fix tag, so the progress tab can tell whether the
+    notes got easier once they stopped appearing together.
+    """
+    tags = f"{group_tag(group_for(col, note_ids))} {fix_tag('apart', datetime.now())}"
+    return col.tags.bulk_add(sorted(set(note_ids)), tags)
 
 
 def link_notes(col, note_ids: Sequence[int]) -> str:
     """Like link_op, but returns the group id."""
     group = group_for(col, note_ids)
-    col.tags.bulk_add(sorted(set(note_ids)), group_tag(group))
+    link_op(col, note_ids)
     return group
 
 

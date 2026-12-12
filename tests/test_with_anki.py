@@ -64,14 +64,19 @@ def test_real_collection_end_to_end(col):
 # Applying suggestions -------------------------------------------------------
 
 from addon.apply import (  # noqa: E402
-    FROM_SPLIT_TAG,
-    REWRITTEN_TAG,
-    SPLIT_ORIGINAL_TAG,
     NoteChangedError,
     apply_suggestion,
     snapshot_note,
 )
 from addon.engine.rewrite import Suggestion  # noqa: E402
+
+REWRITTEN_TAG = "CardDoctor::fixed::rewrite::*"
+SPLIT_ORIGINAL_TAG = "CardDoctor::fixed::split::*"
+FROM_SPLIT_TAG = "CardDoctor::from-split::*"
+
+
+def has_tag(col, nid, pattern):
+    return nid in col.find_notes(f'"tag:{pattern}"')
 
 
 def first_card(col, search):
@@ -91,13 +96,13 @@ def test_rewrite_keeps_history_and_undoes(col):
     apply_suggestion(col, snap, fix)
 
     note = col.get_note(snap.note_id)
-    assert note["Front"] == "Cranial nerve I?" and note.has_tag(REWRITTEN_TAG)
+    assert note["Front"] == "Cranial nerve I?" and has_tag(col, note.id, REWRITTEN_TAG)
     assert col.find_cards("deck:Anatomy") == [cid]  # same card, history kept
     assert col.db.scalar("select count() from revlog where cid = ?", cid) == reviews_before
 
     col.undo()
     assert col.get_note(snap.note_id)["Front"] == "List the cranial nerves"
-    assert not col.get_note(snap.note_id).has_tag(REWRITTEN_TAG)
+    assert not has_tag(col, snap.note_id, REWRITTEN_TAG)
 
 
 def test_split_adds_notes_and_suspends_original_in_one_undo(col):
@@ -110,12 +115,12 @@ def test_split_adds_notes_and_suspends_original_in_one_undo(col):
     ])
     apply_suggestion(col, snap, fix)
 
-    assert len(col.find_notes(f"tag:{FROM_SPLIT_TAG} deck:Anatomy")) == 2
-    assert col.get_note(snap.note_id).has_tag(SPLIT_ORIGINAL_TAG)
+    assert len(col.find_notes(f'"tag:{FROM_SPLIT_TAG}" deck:Anatomy')) == 2
+    assert has_tag(col, snap.note_id, SPLIT_ORIGINAL_TAG)
     assert col.get_card(cid).queue == -1  # suspended
 
     col.undo()
-    assert col.find_notes(f"tag:{FROM_SPLIT_TAG}") == []
+    assert col.find_notes(f'"tag:{FROM_SPLIT_TAG}"') == []
     assert col.get_card(cid).queue != -1
 
 
@@ -191,7 +196,7 @@ def test_unlinked_and_unrelated_cards_are_left_alone(col):
     a, b = sorted(col.find_notes("deck:Neuro"))
     link_notes(col, [a, b])
     unlink_notes(col, [a, b])
-    assert col.get_note(a).tags == [] and col.get_note(b).tags == []
+    assert not any("apart::" in t and "fixed" not in t for t in col.get_note(a).tags + col.get_note(b).tags)
     assert bury_partners(col, answer_next(col)) == []
 
 
@@ -203,3 +208,74 @@ def test_picking_overlapping_pairs_makes_one_group(col):
     second = link_notes(col, [c, b])
     assert first == second
     assert len(col.find_notes(f'"tag:CardDoctor::apart::{first}"')) == 3
+
+
+# Progress tracking ----------------------------------------------------------
+
+
+from addon.progress_store import load_scans, mark_fixed_op, measure_fixes, save_scan  # noqa: E402
+
+
+def add_review(col, cid, at_ms, ease, seconds):
+    col.db.execute(
+        "insert into revlog (id, cid, usn, ease, ivl, lastIvl, factor, time, type) "
+        "values (?, ?, -1, ?, 1, 1, 2500, ?, 1)",
+        int(at_ms), cid, ease, int(seconds * 1000),
+    )
+
+
+def test_rewrite_progress_before_and_after(col):
+    add(col, "Basic", "Anatomy", "List the cranial nerves", "olfactory, optic, oculomotor")
+    cid = first_card(col, "deck:Anatomy")
+    snap = snapshot_note(col, cid)
+    apply_suggestion(col, snap, Suggestion("rewrite", "", "", [{"Front": "CN I?", "Back": "Olfactory"}]))
+    tag = next(t for t in col.get_note(snap.note_id).tags if t.startswith("CardDoctor::fixed::"))
+    from addon.engine.progress import parse_fix_tag
+    fixed_ms = parse_fix_tag(tag)[2] * 1000
+    day = 86_400_000
+    for i, ease in enumerate([1, 1, 1, 3]):
+        add_review(col, cid, fixed_ms - (10 - i) * day, ease, 40)
+    for i in range(4):
+        add_review(col, cid, fixed_ms + (i + 1) * day, 3, 7)
+
+    [result] = measure_fixes(col)
+    assert result.event.action == "rewrite"
+    assert (result.before.reviews, result.before.again) == (4, 3)
+    assert (result.after.reviews, result.after.again) == (4, 0)
+    assert result.verdict == "easier"
+
+
+def test_split_progress_compares_original_with_new_notes(col):
+    add(col, "Basic", "Anatomy", "List the cranial nerves", "olfactory, optic")
+    cid = first_card(col, "deck:Anatomy")
+    snap = snapshot_note(col, cid)
+    apply_suggestion(col, snap, Suggestion("split", "", "", [
+        {"Front": "CN I?", "Back": "Olfactory"}, {"Front": "CN II?", "Back": "Optic"}]))
+    [result] = measure_fixes(col)
+    assert result.event.action == "split"
+    assert result.event.note_ids == [snap.note_id]
+    assert len(result.event.new_note_ids) == 2
+    assert result.verdict == "no history"
+    new_tags = col.get_note(result.event.new_note_ids[0]).tags
+    assert not any(t.startswith("CardDoctor::fixed::") for t in new_tags)
+
+
+def test_mark_fixed_and_keep_apart_are_recorded_and_undoable(col):
+    add(col, "Basic", "Neuro", "A", "1")
+    add(col, "Basic", "Neuro", "B", "2")
+    a, b = sorted(col.find_notes("deck:Neuro"))
+    col.tags.bulk_add([a], "CardDoctor::fix")
+    mark_fixed_op(col, [a])
+    assert not col.get_note(a).has_tag("CardDoctor::fix")
+    link_notes(col, [a, b])
+    actions = sorted(r.event.action for r in measure_fixes(col))
+    assert actions == ["apart", "manual"]
+    col.undo()  # undo the link
+    col.undo()  # undo mark as fixed
+    assert measure_fixes(col) == []
+    assert col.get_note(a).has_tag("CardDoctor::fix")
+
+
+def test_scan_history_is_stored_in_the_collection(col):
+    save_scan(col, {"t": "20261201-093000", "q": "deck:A", "n": 3, "p": 1, "s": 0})
+    assert load_scans(col)[-1]["q"] == "deck:A"
