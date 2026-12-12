@@ -50,11 +50,15 @@ def start():
         ("Absence seizures in children: drug of choice?", "Ethosuximide"),
         ("Absence seizures in adults: drug of choice?", "Valproate"),
         ("Unrelated card", "x"),
+        ("Describe the mechanism of action of aspirin",
+         "Aspirin irreversibly acetylates cyclooxygenase (COX-1 and COX-2), which blocks the "
+         "conversion of arachidonic acid to prostaglandins and thromboxane A2, so the "
+         "antiplatelet effect lasts for the life of the platelet, about 7 to 10 days."),
     ]:
         note = col.new_note(col.models.by_name("Basic"))
         note["Front"], note["Back"] = front, back
         col.add_note(note, deck)
-    kids, adults, other = sorted(col.find_notes("deck:Neuro"))
+    kids, adults, other, _long = sorted(col.find_notes("deck:Neuro"))
     link_notes(col, [kids, adults])
     log["notes"] = {"kids": str(kids), "adults": str(adults), "other": str(other)}
     record("menu", items=[a.text() for a in mw.form.menuTools.actions()])
@@ -110,8 +114,15 @@ def after_scan():
         [panel.table.item(r, c).text() for c in range(panel.table.columnCount())]
         for r in range(panel.table.rowCount())
     ]
+    dialog.tabs.setCurrentIndex(0)
+    details = ""
+    if dialog.cards_table.rowCount():
+        dialog.cards_table.selectRow(0)
+        details = dialog.details.toPlainText()
     record(
         "after_scan",
+        details=details,
+        listed=dialog.cards_table.rowCount(),
         status=dialog.status.text(),
         progress_rows=rows,
         progress_tab=dialog.tabs.tabText(2),

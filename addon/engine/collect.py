@@ -20,6 +20,7 @@ from collections.abc import Iterable, Iterator
 
 from .models import CardRecord
 from .templates import DEFAULT_EXTRA_NAMES, CardLayout, fallback_layout, layouts_for_notetype
+from .progress import parse_fix_tag
 from .text import cloze_numbers, has_image, render_cloze, strip_html
 
 CLOZE_TYPE = 1
@@ -111,12 +112,33 @@ def collect_cards(
         values = dict(zip(names, fields))
         record = _build_record(cid, nid, deck_names[did], name, is_cloze, layout, ord_, values, tags)
         record.lapses = lapses
+        fixed = _last_fix(tags)
+        if fixed:
+            # Judge a fixed card only on reviews since the fix, so old
+            # failures from before it don't keep it on the list.
+            record.fixed_on, since_ms = fixed
+            n, again, ms = col.db.first(
+                "select count(), sum(case when ease = 1 then 1 else 0 end), sum(time) "
+                "from revlog where ease > 0 and type in (0, 1, 2, 3) and cid = ? and id >= ?",
+                cid, since_ms,
+            ) or (0, 0, 0)
+            reviews[cid] = (n or 0, again or 0, ms or 0)
+            record.lapses = again or 0
         record.deck_id = did
         record.ord = ord_
         record.difficulty, record.stability = _fsrs_state(data)
         record.review_count, record.again_count, record.total_time_ms = reviews.get(cid, (0, 0, 0))
         records.append(record)
     return records
+
+
+def _last_fix(tags: list[str]) -> tuple[str, int] | None:
+    """(stamp, epoch ms) of the most recent Card Doctor fix on a note."""
+    fixes = [f for f in map(parse_fix_tag, tags) if f]
+    if not fixes:
+        return None
+    _action, stamp, when = max(fixes, key=lambda f: f[2])
+    return stamp, int(when * 1000)
 
 
 def _build_record(cid, nid, deck, name, is_cloze, layout, ord_, values, tags) -> CardRecord:

@@ -18,7 +18,7 @@
 }
 ```
 
-Available keys and defaults: `long_answer_words` 25, `long_question_words` 60, `list_items` 4, `min_cloze_context_words` 3, `max_blanks_per_card` 2, `max_clozes_per_note` 8, `min_reviews` 4, `high_again_rate` 0.3, `slow_seconds` 25, `high_difficulty` 8.5, `duplicate_threshold` 0.85, `confusable_question_threshold` 0.6, `confusable_answer_max` 0.3, `max_group_size` 60.
+Available keys and defaults: `long_answer_words` 25, `long_question_words` 60, `list_items` 4, `min_cloze_context_words` 3, `max_blanks_per_card` 2, `max_clozes_per_note` 8, `min_reviews` 4, `high_again_rate` 0.3, `slow_seconds` 25, `high_difficulty` 8.5, `duplicate_threshold` 0.85 (answers), `duplicate_question_threshold` 0.7 (questions), `confusable_question_threshold` 0.6, `confusable_answer_max` 0.3, `max_group_size` 60.
 
 **ai**: settings for "Suggest a fix (AI)". Easier to change from the **AI settings…** button in the Card Doctor window.
 - `mode`: `chat` to copy and paste with claude.ai (no API key needed), or `api` to call the Anthropic API with a key. Defaults to `chat` unless a key is set.

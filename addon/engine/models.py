@@ -37,6 +37,7 @@ class CardRecord:
     question_fields: list[str] = field(default_factory=list)
     answer_fields: list[str] = field(default_factory=list)
     typed_answer: bool = False
+    fixed_on: str | None = None  # stamp of the latest fix; history counts from then
 
     @property
     def again_rate(self) -> float:

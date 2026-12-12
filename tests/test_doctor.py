@@ -85,3 +85,27 @@ def test_thresholds_can_be_overridden():
     c = card(1, "Q?", " ".join(["word"] * 20))
     assert "long-answer" not in codes(analyze([c]), 1)
     assert "long-answer" in codes(analyze([c], {"long_answer_words": 10}), 1)
+
+
+def test_same_answer_to_a_reworded_question_is_a_duplicate():
+    cards = [
+        card(1, "Antidote for acetaminophen overdose?", "N-acetylcysteine"),
+        card(2, "Antidote for paracetamol (acetaminophen) overdose?", "N-acetylcysteine"),
+        # Same answer, but a different question: not a duplicate.
+        card(3, "Antidote for paracetamol poisoning in children?", "N-acetylcysteine"),
+    ]
+    pairs = {tuple(sorted((p.card_id, p.other_id))): p.kind for p in analyze(cards).pairs}
+    assert pairs.get((1, 2)) == "duplicate"
+    assert (1, 3) not in pairs
+
+
+def test_notes_from_one_split_are_not_look_alikes():
+    tag = "CardDoctor::from-split::20261118-100000"
+    cards = [
+        card(1, "Cytochrome P450 inhibitor: macrolide?", "Clarithromycin", tags=[tag]),
+        card(2, "Cytochrome P450 inhibitor: antifungal?", "Ketoconazole", tags=[tag]),
+        card(3, "Cytochrome P450 inhibitor: fruit?", "Grapefruit juice"),
+    ]
+    pairs = {tuple(sorted((p.card_id, p.other_id))) for p in analyze(cards).pairs}
+    assert (1, 2) not in pairs
+    assert (1, 3) in pairs  # card 3 isn't from that split

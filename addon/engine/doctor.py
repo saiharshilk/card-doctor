@@ -23,7 +23,8 @@ DEFAULTS: dict = {
     "slow_seconds": 25,
     "high_difficulty": 8.5,
     # Look-alike cards
-    "duplicate_threshold": 0.85,
+    "duplicate_threshold": 0.85,  # how alike the answers must be
+    "duplicate_question_threshold": 0.7,  # how alike the questions must be
     "confusable_question_threshold": 0.6,
     "confusable_answer_max": 0.3,
     "max_group_size": 60,

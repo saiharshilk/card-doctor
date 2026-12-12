@@ -2,7 +2,8 @@
 
 Two kinds of pair matter:
 
-* duplicate: same question and same answer. You review the fact twice.
+* duplicate: the same answer to a very similar question. You review the
+  fact twice.
 * confusable: nearly the same question but a different answer. These
   interfere with each other, so you keep mixing them up.
 
@@ -17,11 +18,16 @@ from collections import defaultdict
 from itertools import combinations
 
 from .models import CardRecord, SimilarPair
+from .progress import parse_from_split_tag
 from .text import content_tokens, jaccard, normalize
 
 
 def find_similar(cards: list[CardRecord], cfg: dict) -> list[SimilarPair]:
     q_tokens = [content_tokens(c.question) for c in cards]
+    # Notes made by splitting one note are parallel on purpose, like siblings.
+    split_from = [
+        {s for s in map(parse_from_split_tag, c.tags) if s} for c in cards
+    ]
     a_tokens = [content_tokens(c.answer) for c in cards]
 
     candidates: set[tuple[int, int]] = set()
@@ -52,7 +58,7 @@ def find_similar(cards: list[CardRecord], cfg: dict) -> list[SimilarPair]:
     pairs: list[SimilarPair] = []
     for i, j in candidates:
         a, b = cards[i], cards[j]
-        if a.note_id == b.note_id:
+        if a.note_id == b.note_id or split_from[i] & split_from[j]:
             continue  # siblings are expected to look alike
         q_sim = jaccard(q_tokens[i], q_tokens[j])
         if normalize(a.question) == normalize(b.question):
@@ -69,7 +75,7 @@ def find_similar(cards: list[CardRecord], cfg: dict) -> list[SimilarPair]:
 
 
 def _classify(q_sim: float, a_sim: float, cfg: dict) -> str | None:
-    if q_sim >= cfg["duplicate_threshold"] and a_sim >= cfg["duplicate_threshold"]:
+    if q_sim >= cfg["duplicate_question_threshold"] and a_sim >= cfg["duplicate_threshold"]:
         return "duplicate"
     if q_sim >= cfg["confusable_question_threshold"] and a_sim <= cfg["confusable_answer_max"]:
         return "confusable"

@@ -47,6 +47,10 @@ def _config() -> dict:
     return mw.addonManager.getConfig(ADDON) or {}
 
 
+def _fixed_date(stamp: str) -> str:
+    return f"{stamp[:4]}-{stamp[4:6]}-{stamp[6:8]}"
+
+
 def _preview(text: str, limit: int = 90) -> str:
     one_line = " ".join(text.split())
     return one_line if len(one_line) <= limit else one_line[: limit - 1] + "…"
@@ -218,7 +222,8 @@ class CardDoctorDialog(QDialog):
     def _fill(self, report: Report) -> None:
         self.report = report
         limit = int(_config().get("show_top", 200))
-        self.shown = [d for d in report.diagnoses if d.pain > 0][:limit]
+        # Only cards with at least one problem found; the rest are fine.
+        self.shown = [d for d in report.diagnoses if d.findings][:limit]
         self.by_id = {d.card.card_id: d for d in report.diagnoses}
 
         table = self.cards_table
@@ -307,7 +312,8 @@ class CardDoctorDialog(QDialog):
         esc = html.escape
         parts = [
             f"<b>Pain {d.pain:.0f}</b> (history {d.behavior_score:.0%}, wording {d.content_score:.0%}) · "
-            f"{c.review_count} reviews, {c.lapses} lapses, {c.avg_seconds:.0f}s per review"
+            + (f"since you fixed it on {_fixed_date(c.fixed_on)}: " if c.fixed_on else "")
+            + f"{c.review_count} reviews, {c.lapses} lapses, {c.avg_seconds:.0f}s per review"
             + (f", FSRS difficulty {c.difficulty:.1f}" if c.difficulty is not None else ""),
             f"<p><b>Question:</b> {esc(c.question)}<br><b>Answer:</b> {esc(c.answer)}"
             + (

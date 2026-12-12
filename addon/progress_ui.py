@@ -90,10 +90,17 @@ class ProgressPanel(QWidget):
                 f"Of the {s.measured} with enough reviews to judge: "
                 f"<span style='color:{VERDICT_COLORS['easier']}'>{s.easier} got easier</span>, "
                 f"{s.same} about the same, "
-                f"<span style='color:{VERDICT_COLORS['harder']}'>{s.harder} got harder</span>."
+                + (
+                    f"<span style='color:{VERDICT_COLORS['harder']}'>{s.harder} got harder</span>."
+                    if s.harder
+                    else "none got harder."
+                )
             )
         if s.waiting:
-            parts.append(f"{s.waiting} need a few more reviews before they can be judged.")
+            parts.append(
+                f"{s.waiting} need{'s' if s.waiting == 1 else ''} a few more reviews "
+                "before they can be judged."
+            )
         if s.minutes_saved >= 0.5:
             parts.append(
                 f"Fixed cards have taken about <b>{s.minutes_saved:.0f} minutes</b> less review "

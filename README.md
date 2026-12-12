@@ -4,7 +4,7 @@ An Anki add-on that finds the flashcards costing you the most review time, expla
 
 Most of the time lost in a big collection goes to a small number of bad cards: answers that are too long, lists, cloze cards that hide three things at once, near-duplicates, and pairs of cards that look almost the same but have different answers. Card Doctor ranks your cards by how much they cost you and tells you how to fix each one.
 
-**Status: early draft (v0.6).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
+**Status: early draft (v0.7).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
 
 ![Worst cards tab](docs/worst-cards.png)
 
@@ -79,7 +79,9 @@ Either way, Claude reads the note, its problems and your review history, and sug
 
 You see a before/after view (removed words in red, added in green), can change anything in **Edit before applying**, and then press **Apply**, **Try again** (**Paste another reply** in copy-and-paste mode) or **Cancel**. Claude is told to use only facts already on the card. Card Doctor can't check that automatically, so look over the green parts for anything new before applying.
 
-![A suggestion, ready to apply](docs/chat-mode-result.png) **Apply** is one step in Anki's undo history (Edit → Undo). For a leech you can also give the card a fresh start: remove the leech tag and unsuspend it.
+![A suggestion, ready to apply](docs/chat-mode-result.png)
+
+**Apply** is one step in Anki's undo history (Edit → Undo). For a leech you can also give the card a fresh start: remove the leech tag and unsuspend it.
 
 **What is shared, and what it costs:** only the note you ask about (its fields, note type name, deck name, review statistics and the problems found), and only when you ask. In copy-and-paste mode you share it yourself by pasting the prompt into claude.ai, and it's covered by your Claude.ai plan, including the free one. In API mode it's sent to Anthropic's API and billed to your Anthropic account; one suggestion typically costs a few cents with the default model (Claude Opus 5.5 at medium effort). The key is saved in the add-on's settings on your computer and is not synced to AnkiWeb.
 
@@ -134,11 +136,13 @@ Each card gets a **pain score from 0 to 100**:
 - **75% history**: Again rate, lapses, how much slower it is than your typical card, and FSRS difficulty. A leech always scores at least 80% here.
 - **25% wording**: the wording problems found, weighted by severity.
 
-Cards with fewer than 4 reviews are scored on wording only, so new cards aren't punished for having no history.
+Cards with fewer than 4 reviews are scored on wording only, so new cards aren't punished for having no history. After you fix a card, only reviews since the fix count, so its old failures don't keep it on the list.
+
+The **Worst cards** tab lists only cards where at least one problem was found.
 
 ### 5. Find look-alike cards (`addon/engine/similarity.py`)
-Compares cards from different notes (siblings are expected to look alike):
-- **duplicate**: question and answer both 85%+ the same. You're reviewing one fact twice.
+Compares cards from different notes. Siblings, and notes made by splitting one note, are expected to look alike and are skipped.
+- **duplicate**: answers 85%+ the same and questions 70%+ the same, such as "Antidote for acetaminophen overdose?" and "Antidote for paracetamol (acetaminophen) overdose?". You're reviewing one fact twice.
 - **confusable**: questions 60%+ the same but answers mostly different, e.g. "drug of choice for absence seizures in *children*" vs "in *adults*". These interfere with each other in memory.
 
 Comparing every card with every other card would be too slow, so cards are first grouped by the less common words they share, and only cards within a group are compared. 50,000 cards take about 5 seconds.
@@ -193,6 +197,14 @@ python scripts/run_e2e.py
 ```
 
 It starts Anki with Card Doctor installed, reviews linked cards through Anki's own reviewer, undoes, opens the Card Doctor window, runs a scan, checks the Progress tab, and prints PASS or FAIL for each check.
+
+The screenshots in this README are taken the same way, inside real Anki with a mock deck (pharmacology cards plus a Japanese vocab note type, with about 90 days of made-up review history and a few past fixes). To remake them after changing the window:
+
+```bash
+python scripts/make_screenshots.py
+```
+
+The mock deck is in `scripts/screenshots/driver/mock_deck.py`. The two AI suggestions shown are canned replies, so no API key is needed.
 
 Install the built file in Anki with **Tools → Add-ons → Install from file…**. Or, while developing, symlink the `addon/` folder into Anki's `addons21` folder.
 

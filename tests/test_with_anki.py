@@ -348,3 +348,24 @@ def test_snapshot_knows_each_fields_role(col):
     assert snap.question_fields == ["Meaning"]
     assert snap.answer_fields == ["Word", "Reading"]
     assert snap.main_field == "Meaning"
+
+
+def test_fixed_cards_are_judged_on_reviews_since_the_fix(col):
+    from addon.engine.progress import parse_fix_tag
+
+    add(col, "Basic", "Anatomy", "List the cranial nerves", "olfactory, optic")
+    cid = first_card(col, "deck:Anatomy")
+    snap = snapshot_note(col, cid)
+    apply_suggestion(col, snap, Suggestion("rewrite", "", "", [{"Front": "CN I?", "Back": "Olfactory"}]))
+    tag = next(t for t in col.get_note(snap.note_id).tags if t.startswith("CardDoctor::fixed::"))
+    fixed_ms = parse_fix_tag(tag)[2] * 1000
+    for i in range(6):
+        add_review(col, cid, fixed_ms - (20 - i) * 86_400_000, 1, 40)  # failed before the fix
+    for i in range(4):
+        add_review(col, cid, fixed_ms + (i + 1) * 86_400_000, 3, 6)  # fine since
+
+    [record] = collect_cards(col, "deck:Anatomy")
+    assert (record.review_count, record.again_count, record.lapses) == (4, 0, 0)
+    assert record.fixed_on == parse_fix_tag(tag)[1]
+    from addon.engine import analyze
+    assert analyze([record]).diagnoses[0].findings == []
