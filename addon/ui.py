@@ -33,6 +33,7 @@ from .engine import Diagnosis, Report, analyze, collect_cards
 from .engine.apart import kept_apart
 from .keep_apart import link_op, unlink_notes
 from .engine.progress import scan_entry, scans_for
+from .engine.templates import DEFAULT_EXTRA_NAMES
 from .engine.text import strip_html, without_cloze_markup
 from .progress_store import load_scans, mark_fixed_op, measure_fixes, save_scan
 from .progress_ui import ProgressPanel
@@ -183,7 +184,8 @@ class CardDoctorDialog(QDialog):
         self.status.setText("Scanning…")
 
         def work(col):
-            report = analyze(collect_cards(col, search), cfg.get("thresholds"))
+            extra_names = list(DEFAULT_EXTRA_NAMES) + list(cfg.get("extra_field_names") or [])
+            report = analyze(collect_cards(col, search, extra_names), cfg.get("thresholds"))
             results = measure_fixes(col)
             nids = {n for r in results for n in r.event.note_ids}
             previews = {}
@@ -307,7 +309,16 @@ class CardDoctorDialog(QDialog):
             f"<b>Pain {d.pain:.0f}</b> (history {d.behavior_score:.0%}, wording {d.content_score:.0%}) · "
             f"{c.review_count} reviews, {c.lapses} lapses, {c.avg_seconds:.0f}s per review"
             + (f", FSRS difficulty {c.difficulty:.1f}" if c.difficulty is not None else ""),
-            f"<p><b>Question:</b> {esc(c.question)}<br><b>Answer:</b> {esc(c.answer)}</p>",
+            f"<p><b>Question:</b> {esc(c.question)}<br><b>Answer:</b> {esc(c.answer)}"
+            + (
+                f"<br><span style='color:#777'>Read from the card's template: front shows "
+                f"{esc(', '.join(c.question_fields) or 'nothing')}; it asks for "
+                f"{esc(', '.join(c.answer_fields) or ('the cloze' if c.is_cloze else 'nothing'))}"
+                f"{' (typed)' if c.typed_answer else ''}.</span>"
+                if c.question_fields or c.answer_fields
+                else ""
+            )
+            + "</p>",
         ]
         if d.findings:
             items = "".join(

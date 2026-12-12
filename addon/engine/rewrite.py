@@ -47,8 +47,10 @@ copy every <img ...> tag and [sound:...] reference exactly as written into \
 the note where it belongs.
 - Use only the field names you were given, and give every field. Leave a field \
 empty only if it was empty before.
-- For a cloze note type, the first field must contain cloze deletions written \
-as {{c1::text}} or {{c1::text::hint}}.
+- For a cloze note type, the cloze field named in the message must contain \
+cloze deletions written as {{c1::text}} or {{c1::text::hint}}.
+- The message says which fields the card shows on the front, which it asks \
+for, and which are background. Keep each field in its role.
 - "diagnosis" is one or two sentences on what makes this card hard. \
 "explanation" is one or two sentences on what your fix changes and why. Write \
 both plainly for the learner.
@@ -103,6 +105,20 @@ class NoteSnapshot:
     deck: str
     card_ord: int = 0
     tags: list[str] = field(default_factory=list)
+    # From the card's template (see templates.py).
+    question_fields: list[str] = field(default_factory=list)
+    answer_fields: list[str] = field(default_factory=list)
+    extra_fields: list[str] = field(default_factory=list)
+    cloze_field: str | None = None
+
+    @property
+    def main_field(self) -> str:
+        """The field that must never be empty: the cloze text or the prompt."""
+        if self.is_cloze and self.cloze_field:
+            return self.cloze_field
+        if self.question_fields:
+            return self.question_fields[0]
+        return self.field_names[0]
 
     def as_dict(self) -> dict[str, str]:
         return dict(zip(self.field_names, self.fields))
@@ -126,6 +142,16 @@ def build_user_message(snapshot: NoteSnapshot, diagnosis: Diagnosis | None) -> s
         f"Note type: {snapshot.notetype} ({'cloze' if snapshot.is_cloze else 'standard'})",
         f"Deck: {snapshot.deck}",
         f"Field names, in order: {', '.join(snapshot.field_names)}",
+    ]
+    if snapshot.is_cloze and snapshot.cloze_field:
+        lines.append(f"Cloze field: {snapshot.cloze_field}")
+    if snapshot.question_fields:
+        lines.append(f"Shown on the front of the card: {', '.join(snapshot.question_fields)}")
+    if snapshot.answer_fields:
+        lines.append(f"What the card asks for: {', '.join(snapshot.answer_fields)}")
+    if snapshot.extra_fields:
+        lines.append(f"Background shown on the back: {', '.join(snapshot.extra_fields)}")
+    lines += [
         "",
         "Fields:",
     ]
@@ -194,11 +220,11 @@ def parse_suggestion(data: dict, snapshot: NoteSnapshot) -> Suggestion:
             values = {n: values.get(n, original[n]) for n in snapshot.field_names}
         else:
             values = {n: values.get(n, "") for n in snapshot.field_names}
-        first = snapshot.field_names[0]
-        if not values[first].strip():
-            raise SuggestionError(f"Note {i} has an empty {first!r} field.")
-        if snapshot.is_cloze and not cloze_numbers(values[first]):
-            raise SuggestionError(f"Note {i} has no cloze deletions in {first!r}.")
+        main = snapshot.main_field
+        if not values[main].strip():
+            raise SuggestionError(f"Note {i} has an empty {main!r} field.")
+        if snapshot.is_cloze and not cloze_numbers(values[main]):
+            raise SuggestionError(f"Note {i} has no cloze deletions in {main!r}.")
         suggestion.notes.append(values)
 
     lost = _media(" ".join(snapshot.fields)) - _media(

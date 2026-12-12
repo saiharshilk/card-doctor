@@ -1,6 +1,6 @@
 [project]
 name = "card-doctor"
-version = "0.4.0"
+version = "0.5.0"
 description = "Anki add-on that finds your worst flashcards and helps you fix them"
 requires-python = ">=3.9"
 

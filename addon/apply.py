@@ -9,6 +9,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from .engine.progress import fix_tag, from_split_tag
+from .engine.templates import fallback_layout, layouts_for_notetype
 from .engine.rewrite import NoteSnapshot, Suggestion
 
 FIX_TAG = "CardDoctor::fix"
@@ -23,16 +24,25 @@ def snapshot_note(col, card_id: int) -> NoteSnapshot:
     card = col.get_card(card_id)
     note = card.note()
     notetype = note.note_type()
+    names = [f["name"] for f in notetype["flds"]]
+    is_cloze = notetype.get("type") == CLOZE_TYPE
+    layout = layouts_for_notetype(notetype).get(0 if is_cloze else card.ord) or fallback_layout(
+        names, card.ord
+    )
     return NoteSnapshot(
         note_id=note.id,
         notetype=notetype["name"],
-        is_cloze=notetype.get("type") == CLOZE_TYPE,
-        field_names=[f["name"] for f in notetype["flds"]],
+        is_cloze=is_cloze,
+        field_names=names,
         fields=list(note.fields),
         deck_id=card.odid or card.did,  # the home deck, even inside a filtered deck
         deck=col.decks.name(card.odid or card.did),
         card_ord=card.ord,
         tags=list(note.tags),
+        question_fields=layout.question_fields,
+        answer_fields=layout.answer_fields,
+        extra_fields=layout.extra_fields,
+        cloze_field=layout.cloze_field or (names[0] if is_cloze else None),
     )
 
 

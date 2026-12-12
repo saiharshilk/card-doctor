@@ -4,7 +4,7 @@ An Anki add-on that finds the flashcards costing you the most review time, expla
 
 Most of the time lost in a big collection goes to a small number of bad cards: answers that are too long, lists, cloze cards that hide three things at once, near-duplicates, and pairs of cards that look almost the same but have different answers. Card Doctor ranks your cards by how much they cost you and tells you how to fix each one.
 
-**Status: early draft (v0.4).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
+**Status: early draft (v0.5).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
 
 ![Worst cards tab](docs/worst-cards.png)
 
@@ -75,11 +75,19 @@ your collection ──► collect ──► rules + scoring ──► look-alike
 
 ### 1. Collect (`addon/engine/collect.py`)
 Reads cards, notes and the review log with a few bulk SQL queries, so a 50,000-card collection loads in seconds. For each card it records:
-- the question and answer as plain text. For cloze cards it rebuilds what you actually see: `[...] is the capital of Burkina Faso` → `Ouagadougou`.
+- the question and answer as plain text, read from the card's own template (see below). For cloze cards it rebuilds what you actually see: `[...] is the capital of Burkina Faso` → `Ouagadougou`.
 - review history: number of graded reviews, how many were **Again**, total time spent, lapses, and the leech tag.
 - FSRS difficulty and stability, if you use FSRS (read from the card's stored memory state).
 
 Image occlusion cards are skipped, since there's no text to judge.
+
+**Reading templates** (`addon/engine/templates.py`): each card type has a front and a back template, such as `{{Word}}` on the front and `{{FrontSide}}<hr id=answer>{{Reading}}<br>{{Meaning}}<br>{{Example Sentence}}` on the back. Card Doctor reads them to work out:
+- **Question**: the fields on the front.
+- **Answer**: fields that first appear on the back, plus `{{type:Field}}` fields (the answer you type, even though the box is on the front).
+- **Background**: back fields whose names mean background rather than answer (Extra, Back Extra, Notes, Source, Example, Explanation, Mnemonic and similar; add your own with `extra_field_names`). They don't count toward a "long answer".
+- **Cloze field**: whichever field the template wraps in `{{cloze:...}}`, even if it isn't the first.
+
+Conditional sections (`{{#Field}}…{{/Field}}`), filters (`text:`, `furigana:`, `tts …:`) and `{{hint:Field}}` are understood. Built-in names like `{{Tags}}` and `{{Deck}}` are ignored. Each card's details show what was read, for example "front shows Word; it asks for Reading, Meaning". This is checked in the tests against Anki's own rendering of each card.
 
 ### 2. Check the wording (`addon/engine/heuristics.py`)
 Each rule looks for one well-known card-writing problem and gives a concrete fix:
@@ -123,7 +131,7 @@ A Qt window inside Anki. Scanning runs in the background so Anki stays responsiv
 ### 7. Suggest a fix (`addon/engine/rewrite.py`, `addon/engine/claude.py`, `addon/apply.py`)
 1. **Snapshot** the note's fields exactly as they are now.
 2. **Ask Claude** with a fixed set of card-writing rules (one fact per card, minimal answers, and no new facts: it may only rework what is already on the card) and a strict JSON format, so the answer always has the same shape: a diagnosis, an action (keep, rewrite or split), the new notes, and an explanation. If a safety check declines the request, the API retries it on a fallback model automatically.
-3. **Check the answer** before showing it. It must use only real field names, can't leave the first field empty, must keep cloze deletions on cloze notes, and gets a warning if it drops an image or sound.
+3. **Check the answer** before showing it. It must use only real field names, can't leave the card's front (or cloze) field empty, must keep cloze deletions in the cloze field, and gets a warning if it drops an image or sound. Claude is also told which fields the card shows on the front, which it asks for, and which are background.
 4. **Show** a word-level before/after view and an editable copy. Your edits are checked again before applying.
 5. **Apply** as one undoable step. If the note was edited meanwhile, it refuses rather than overwrite your edit. Fixes leave dated `CardDoctor::fixed::` tags so the Progress tab can measure them.
 
@@ -138,8 +146,8 @@ The add-on calls the HTTP API with Python's standard library rather than Anthrop
 ## Settings
 **Tools → Add-ons → Card Doctor → Config.** Every threshold above can be changed; see [`addon/config.md`](addon/config.md).
 
-## Known limits in v0.4
-- For standard note types, it assumes field 1 is the front and field 2 is the back (and swaps them for reverse cards). Note types with unusual templates may be read wrongly.
+## Known limits in v0.5
+- Templates that build the question with JavaScript, or hide fields with CSS, may be read wrongly, since Card Doctor reads which fields a template uses rather than running it.
 - Look-alike detection compares words, not meaning, so "heart attack" and "myocardial infarction" are not matched yet.
 - AI suggestions work one card at a time. There's no batch mode yet.
 - Keeping cards apart only takes effect when you review in Anki on a computer (see above).
@@ -149,7 +157,7 @@ Each step is meant to be one round of work:
 1. ~~**Rewrite suggestions**~~ (done in v0.2).
 2. **Meaning-based matching** (on hold): catch duplicates and confusables that use different words. Options considered: Claude judging shortlisted pairs (costs per scan, can miss pairs that share no words), or a local model (free per scan, but a large download Anki can't install for you).
 3. ~~**Keep confusable pairs apart**~~ (done in v0.3).
-4. **Read the real card templates** instead of assuming field order.
+4. ~~**Read the real card templates**~~ (done in v0.5).
 5. ~~**Progress tracking**~~ (done in v0.4).
 
 ## Development

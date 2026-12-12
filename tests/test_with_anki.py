@@ -279,3 +279,72 @@ def test_mark_fixed_and_keep_apart_are_recorded_and_undoable(col):
 def test_scan_history_is_stored_in_the_collection(col):
     save_scan(col, {"t": "20261201-093000", "q": "deck:A", "n": 3, "p": 1, "s": 0})
     assert load_scans(col)[-1]["q"] == "deck:A"
+
+
+# Reading card templates -----------------------------------------------------
+
+from addon.engine.text import strip_html, words  # noqa: E402
+
+
+def make_vocab_notetype(col):
+    mm = col.models
+    nt = mm.new("Japanese vocab")
+    for name in ("Word", "Reading", "Meaning", "Example Sentence", "Notes"):
+        mm.add_field(nt, mm.new_field(name))
+    t = mm.new_template("Recognition")
+    t["qfmt"] = "<div class=jp>{{Word}}</div>"
+    t["afmt"] = "{{FrontSide}}<hr id=answer>{{Reading}}<br>{{Meaning}}<br><i>{{Example Sentence}}</i>{{#Notes}}<br>{{Notes}}{{/Notes}}"
+    mm.add_template(nt, t)
+    t2 = mm.new_template("Production")
+    t2["qfmt"] = "{{Meaning}}"
+    t2["afmt"] = "{{FrontSide}}<hr id=answer>{{Word}}<br>{{Reading}}"
+    mm.add_template(nt, t2)
+    mm.add(nt)
+    return nt
+
+
+def test_question_and_answer_follow_the_templates(col):
+    make_vocab_notetype(col)
+    add(col, "Japanese vocab", "JP", "食べる", "たべる", "to eat",
+        "毎日りんごを食べる。 I eat an apple every day, usually in the morning before work.", "Ichidan verb")
+    add(col, "Basic (type in the answer)", "Misc", "Capital of France?", "Paris")
+    add(col, "Basic (and reversed card)", "Misc", "Capital of Peru?", "Lima")
+    add(col, "Cloze", "Misc", "{{c1::Lima}} is the capital of {{c2::Peru}}", "Spanish: Ciudad de los Reyes")
+
+    records = {(r.notetype, r.ord): r for r in collect_cards(col, "")}
+    vocab, production = records[("Japanese vocab", 0)], records[("Japanese vocab", 1)]
+    assert (vocab.question, vocab.answer) == ("食べる", "たべる\nto eat")
+    assert (production.question, production.answer) == ("to eat", "食べる\nたべる")
+    typed = records[("Basic (type in the answer)", 0)]
+    assert (typed.question, typed.answer, typed.typed_answer) == ("Capital of France?", "Paris", True)
+    assert records[("Basic (and reversed card)", 1)].question == "Lima"
+    cloze = records[("Cloze", 1)]
+    assert (cloze.question, cloze.answer) == ("Lima is the capital of [...]", "Peru")
+
+    # Cross-check with Anki's own rendering: everything we call the question is
+    # on the front, and every answer word appears only once the card is flipped.
+    for (nt_name, ord_), r in records.items():
+        card = col.get_card(r.card_id)
+        front = strip_html(card.question())
+        back = strip_html(card.answer())
+        for w in words(r.question):
+            assert w in front.lower(), (nt_name, ord_, w)
+        if r.typed_answer:
+            continue  # Anki leaves a [[type:...]] placeholder for the reviewer to fill
+        for w in words(r.answer):
+            assert w in back.lower(), (nt_name, ord_, w)
+    # The long example sentence is background, so it doesn't make a long answer.
+    from addon.engine import analyze
+    report = analyze(list(records.values()))
+    vocab_d = next(d for d in report.diagnoses if d.card.card_id == vocab.card_id)
+    assert "long-answer" not in {f.code for f in vocab_d.findings}
+
+
+def test_snapshot_knows_each_fields_role(col):
+    make_vocab_notetype(col)
+    add(col, "Japanese vocab", "JP", "食べる", "たべる", "to eat", "例文", "")
+    production = col.find_cards('"note:Japanese vocab" card:2')[0]
+    snap = snapshot_note(col, production)
+    assert snap.question_fields == ["Meaning"]
+    assert snap.answer_fields == ["Word", "Reading"]
+    assert snap.main_field == "Meaning"

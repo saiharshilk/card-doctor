@@ -116,3 +116,38 @@ def test_word_diff_marks_removed_and_added_words():
     assert "line-through'>big</span>" in out
     assert ">small</span>" in out
     assert out.startswith("The ")
+
+
+TITLED_CLOZE = NoteSnapshot(
+    note_id=3,
+    notetype="Titled cloze",
+    is_cloze=True,
+    field_names=["Title", "Passage", "Back Extra"],
+    fields=["Cardiology", "{{c1::A}} and {{c1::B}}", ""],
+    deck_id=1,
+    deck="Cardio",
+    question_fields=["Title", "Passage"],
+    extra_fields=["Back Extra"],
+    cloze_field="Passage",
+)
+
+
+def test_prompt_names_each_fields_role():
+    text = build_user_message(TITLED_CLOZE, None)
+    assert "Cloze field: Passage" in text
+    assert "Shown on the front of the card: Title, Passage" in text
+    assert "Background shown on the back: Back Extra" in text
+
+
+def test_checks_use_the_real_cloze_field():
+    ok = parse_suggestion(
+        {"action": "rewrite", "diagnosis": "", "explanation": "",
+         "notes": [note(Title="Cardiology", Passage="{{c1::A}} and {{c2::B}}")]},
+        TITLED_CLOZE,
+    )
+    assert ok.action == "rewrite"
+    with pytest.raises(SuggestionError, match="no cloze deletions in 'Passage'"):
+        parse_suggestion(
+            {"action": "rewrite", "notes": [note(Title="{{c1::Cardio}}", Passage="A and B")]},
+            TITLED_CLOZE,
+        )

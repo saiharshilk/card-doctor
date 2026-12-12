@@ -6,6 +6,8 @@
 
 **keep_apart_notify**: show a short message when a partner is moved. Default `true`.
 
+**extra_field_names**: field names to treat as background rather than as the answer, on top of the built-in list (Extra, Back Extra, Notes, Source, Example, Explanation, Mnemonic and similar). Card Doctor reads each card's template to see which fields it shows on the front and back. Fields on the back that are only background (an example sentence, your notes) shouldn't count as part of the answer. Example: `["Why", "Etymology"]`.
+
 **thresholds**: change when a rule fires. Leave it empty to use the defaults. Example:
 
 ```json

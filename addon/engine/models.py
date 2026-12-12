@@ -33,6 +33,10 @@ class CardRecord:
     cloze_numbers_in_note: int = 0  # distinct c1, c2, ... on the note
     cloze_texts: list[str] = field(default_factory=list)
     has_image: bool = False
+    # From the card's template: which fields it shows as question and answer.
+    question_fields: list[str] = field(default_factory=list)
+    answer_fields: list[str] = field(default_factory=list)
+    typed_answer: bool = False
 
     @property
     def again_rate(self) -> float:

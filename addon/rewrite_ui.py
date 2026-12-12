@@ -292,8 +292,8 @@ class RewriteDialog(QDialog):
             ),
         }[suggestion.action]
         if suggestion.action == "rewrite" and self.snapshot.is_cloze:
-            first = self.snapshot.field_names[0]
-            added = cloze_numbers(suggestion.notes[0][first]) - cloze_numbers(self.snapshot.fields[0])
+            main = self.snapshot.main_field
+            added = cloze_numbers(suggestion.notes[0][main]) - cloze_numbers(self.snapshot.as_dict()[main])
             if added:
                 what += f" It adds {len(added)} new cloze card{'s' if len(added) > 1 else ''}, which start as new."
         self.status.setText(
