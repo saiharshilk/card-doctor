@@ -2,6 +2,10 @@
 
 **show_top**: how many cards and look-alike pairs to list.
 
+**keep_apart_enabled**: after you answer a card, move its keep-apart partners to another day. Default `true`. Turn off to pause this without removing any links.
+
+**keep_apart_notify**: show a short message when a partner is moved. Default `true`.
+
 **thresholds**: change when a rule fires. Leave it empty to use the defaults. Example:
 
 ```json

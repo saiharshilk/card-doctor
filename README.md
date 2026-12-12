@@ -4,7 +4,7 @@ An Anki add-on that finds the flashcards costing you the most review time, expla
 
 Most of the time lost in a big collection goes to a small number of bad cards: answers that are too long, lists, cloze cards that hide three things at once, near-duplicates, and pairs of cards that look almost the same but have different answers. Card Doctor ranks your cards by how much they cost you and tells you how to fix each one.
 
-**Status: early draft (v0.2).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
+**Status: early draft (v0.3).** It finds and explains problems, and can ask Claude (Anthropic's AI model) to suggest a fix that you review, edit and apply yourself. Nothing changes in your collection unless you press Apply, and every change can be undone.
 
 ![Worst cards tab](docs/worst-cards.png)
 
@@ -14,11 +14,23 @@ Most of the time lost in a big collection goes to a small number of bad cards: a
 2. Enter which cards to check. Any browser search works. The default is `-is:suspended -is:new`, meaning every card you are currently studying.
 3. Press **Scan**. Nothing in your collection changes.
 4. **Worst cards** tab: your cards ranked by pain score. Click a card to see why it scored high and how to fix it.
-5. **Look-alike cards** tab: duplicates, and confusable pairs (same question, different answer).
+5. **Look-alike cards** tab: duplicates, and confusable pairs (same question, different answer). Select pairs and press **Keep apart** so they're never reviewed on the same day (see below).
 6. **Suggest a fix (AI)…** asks Claude how to fix the selected card's note, then shows the change (see below).
 7. **Open in Browser** opens the selected cards so you can edit them. **Tag for fixing** adds `CardDoctor::fix` to their notes so you can work through them later, including on your phone.
 
 ![Look-alike cards tab](docs/look-alike-cards.png)
+
+### Keep confusable cards apart
+
+Cards that look alike but have different answers (drug of choice in *children* vs in *adults*) interfere with each other. If you see one, then the other a minute later, you start answering from the wrong one. Once you link them, answering one moves the others to another day, like Anki already does for siblings.
+
+- **Link them:** select pairs on the **Look-alike cards** tab and press **Keep apart**. Or, in the Browser, select any notes, right-click and choose **Card Doctor → Keep selected notes apart**. This also works for confusable cards that Card Doctor didn't detect.
+- **What happens:** after you answer a card, any linked card that is still due today (new or review) is buried until tomorrow. Cards in the middle of their learning steps are left alone. A short message tells you when this happens.
+- **Undo:** the bury is part of the same undo step as your answer, so one Undo brings back both.
+- **Where it's stored:** links are tags (`CardDoctor::apart::<id>`), so they sync and show in the Browser. Picking A+B and then B+C puts all three in one group.
+- **On phones:** AnkiMobile and AnkiDroid can't run add-ons, so the burying only happens when you review on your computer. The links are kept and work again next time you review there.
+- **Undo a link:** **Stop keeping apart** on the Look-alike tab, or the same item in the Browser's right-click menu.
+- **Pause it:** set `keep_apart_enabled` to `false` in the add-on's config.
 
 ### Suggest a fix (AI)
 
@@ -96,21 +108,25 @@ A Qt window inside Anki. Scanning runs in the background so Anki stays responsiv
 4. **Show** a word-level before/after view and an editable copy. Your edits are checked again before applying.
 5. **Apply** as one undoable step. If the note was edited meanwhile, it refuses rather than overwrite your edit. Rewritten notes are tagged `CardDoctor::rewritten`, split ones `CardDoctor::from-split`.
 
+### 8. Keep apart (`addon/engine/apart.py`, `addon/keep_apart.py`, `addon/hooks.py`)
+After Anki saves an answer, `hooks.py` gets the card, and `keep_apart.py` searches for cards on other notes that share one of its `CardDoctor::apart::` tags and are new or due for review today. It buries them as scheduler-buried (the same kind as sibling burying, cleared automatically the next day), then merges that bury into the answer's undo step.
+
 The add-on calls the HTTP API with Python's standard library rather than Anthropic's SDK, because Anki add-ons ship as a plain zip without an installer and the SDK needs compiled packages that differ per operating system.
 
 ## Settings
 **Tools → Add-ons → Card Doctor → Config.** Every threshold above can be changed; see [`addon/config.md`](addon/config.md).
 
-## Known limits in v0.2
+## Known limits in v0.3
 - For standard note types, it assumes field 1 is the front and field 2 is the back (and swaps them for reverse cards). Note types with unusual templates may be read wrongly.
 - Look-alike detection compares words, not meaning, so "heart attack" and "myocardial infarction" are not matched yet.
 - AI suggestions work one card at a time. There's no batch mode yet.
+- Keeping cards apart only takes effect when you review in Anki on a computer (see above).
 
 ## Roadmap
 Each step is meant to be one round of work:
 1. ~~**Rewrite suggestions**~~ (done in v0.2).
 2. **Meaning-based matching**: local embeddings to catch duplicates and confusables that use different words.
-3. **Keep confusable pairs apart**: an option to stop confusable cards from showing on the same day.
+3. ~~**Keep confusable pairs apart**~~ (done in v0.3).
 4. **Read the real card templates** instead of assuming field order.
 5. **Progress tracking**: rescan later and show whether fixed cards actually got easier.
 
@@ -122,6 +138,14 @@ pytest -q
 python scripts/build.py   # writes dist/card_doctor.ankiaddon
 ```
 
+To test inside the real Anki app (offscreen, no display needed), install `pip install "aqt[qt6]"` plus Qt's system libraries (see `.github/workflows/tests.yml`), then:
+
+```bash
+python scripts/run_e2e.py
+```
+
+It starts Anki with Card Doctor installed, reviews linked cards through Anki's own reviewer, undoes, opens the Card Doctor window, and prints PASS or FAIL for each check.
+
 Install the built file in Anki with **Tools → Add-ons → Install from file…**. Or, while developing, symlink the `addon/` folder into Anki's `addons21` folder.
 
 Layout:
@@ -129,6 +153,7 @@ Layout:
 - `addon/ui.py`, `addon/__init__.py`: the Anki window and menu item.
 - `addon/rewrite_ui.py`: the Suggest a fix window and AI settings.
 - `addon/apply.py`: writes an accepted fix into the collection, as one undoable step.
-- `tests/`: unit tests, plus one end-to-end test against a real Anki collection.
+- `addon/keep_apart.py`, `addon/hooks.py`: links look-alike notes and buries them after a review; menu, reviewer and Browser hooks.
+- `tests/`: unit tests, tests against a real Anki collection, and `tests/e2e/`, an add-on that drives a real Anki window.
 
 Requires Anki 23.10 or newer.

@@ -6,7 +6,7 @@ import html
 
 import aqt
 from aqt import mw
-from aqt.operations import QueryOp
+from aqt.operations import CollectionOp, QueryOp
 from aqt.operations.tag import add_tags_to_notes
 from aqt.qt import (
     QAbstractItemView,
@@ -24,10 +24,13 @@ from aqt.qt import (
     QTabWidget,
     QTextBrowser,
     QVBoxLayout,
+    QWidget,
 )
 from aqt.utils import tooltip
 
 from .engine import Diagnosis, Report, analyze, collect_cards
+from .engine.apart import kept_apart
+from .keep_apart import link_op, unlink_notes
 from .rewrite_ui import AISettingsDialog, suggest_fix
 
 FIX_TAG = "CardDoctor::fix"
@@ -59,7 +62,7 @@ class NumberItem(QTableWidgetItem):
 
 class CardDoctorDialog(QDialog):
     CARD_COLUMNS = ["Pain", "Minutes spent", "Again %", "Deck", "Question", "Problems"]
-    PAIR_COLUMNS = ["Kind", "Question A", "Question B", "Answer A", "Answer B"]
+    PAIR_COLUMNS = ["Kind", "Kept apart", "Question A", "Question B", "Answer A", "Answer B"]
 
     def __init__(self) -> None:
         super().__init__(mw)
@@ -98,7 +101,26 @@ class CardDoctorDialog(QDialog):
         self.pairs_table.itemSelectionChanged.connect(self._show_details)
         self.pairs_table.doubleClicked.connect(self.open_in_browser)
         self.tabs.addTab(self.cards_table, "Worst cards")
-        self.tabs.addTab(self.pairs_table, "Look-alike cards")
+        pairs_page = QWidget()
+        pairs_layout = QVBoxLayout(pairs_page)
+        pairs_layout.setContentsMargins(0, 4, 0, 0)
+        pairs_bar = QHBoxLayout()
+        apart_help = QLabel(
+            "Confusable cards interfere with each other. Keep them apart and, after you "
+            "answer one, the other waits until another day."
+        )
+        apart_help.setWordWrap(True)
+        pairs_bar.addWidget(apart_help, 1)
+        keep_apart_button = QPushButton("Keep apart")
+        keep_apart_button.clicked.connect(self.keep_apart)
+        stop_apart_button = QPushButton("Stop keeping apart")
+        stop_apart_button.clicked.connect(self.stop_keeping_apart)
+        pairs_bar.addWidget(keep_apart_button)
+        pairs_bar.addWidget(stop_apart_button)
+        pairs_layout.addLayout(pairs_bar)
+        pairs_layout.addWidget(self.pairs_table)
+        self.pairs_page = pairs_page
+        self.tabs.addTab(pairs_page, "Look-alike cards")
         self.tabs.currentChanged.connect(self._show_details)
 
         self.details = QTextBrowser()
@@ -200,6 +222,7 @@ class CardDoctorDialog(QDialog):
             for col, item in enumerate(
                 [
                     kind,
+                    QTableWidgetItem("✓" if kept_apart(a.card.tags, b.card.tags) else ""),
                     QTableWidgetItem(_preview(a.card.question, 60)),
                     QTableWidgetItem(_preview(b.card.question, 60)),
                     QTableWidgetItem(_preview(a.card.answer, 40)),
@@ -223,7 +246,7 @@ class CardDoctorDialog(QDialog):
     # Selection and actions
 
     def _selected_card_ids(self) -> list[int]:
-        if self.tabs.currentWidget() is self.pairs_table:
+        if self.tabs.currentWidget() is self.pairs_page:
             ids: list[int] = []
             for row in {i.row() for i in self.pairs_table.selectedIndexes()}:
                 item = self.pairs_table.item(row, 0)
@@ -243,7 +266,7 @@ class CardDoctorDialog(QDialog):
         if not ids or ids[0] not in self.by_id:
             self.details.clear()
             return
-        if self.tabs.currentWidget() is self.pairs_table and len(ids) >= 2:
+        if self.tabs.currentWidget() is self.pairs_page and len(ids) >= 2:
             self.details.setHtml(self._pair_html(ids[0], ids[1]))
             return
         d = self.by_id[ids[0]]
@@ -270,19 +293,91 @@ class CardDoctorDialog(QDialog):
                 )
         self.details.setHtml("".join(parts))
 
+    # Keeping look-alike cards apart
+
+    def _selected_pair_rows(self) -> list[tuple[int, int, int]]:
+        """(row, note id A, note id B) for each selected look-alike pair."""
+        out = []
+        for row in sorted({i.row() for i in self.pairs_table.selectedIndexes()}):
+            item = self.pairs_table.item(row, 0)
+            if not item:
+                continue
+            a_id, b_id = item.data(Qt.ItemDataRole.UserRole)
+            if a_id in self.by_id and b_id in self.by_id:
+                out.append((row, self.by_id[a_id].card.note_id, self.by_id[b_id].card.note_id))
+        return out
+
+    def _refresh_apart_column(self) -> None:
+        """Re-read tags for the listed pairs after linking or unlinking."""
+        col = mw.col
+        for row in range(self.pairs_table.rowCount()):
+            item = self.pairs_table.item(row, 0)
+            if not item:
+                continue
+            ids = item.data(Qt.ItemDataRole.UserRole)
+            notes = [self.by_id[i].card for i in ids if i in self.by_id]
+            if len(notes) != 2:
+                continue
+            for card in notes:
+                card.tags = col.get_note(card.note_id).tags
+            self.pairs_table.item(row, 1).setText(
+                "✓" if kept_apart(notes[0].tags, notes[1].tags) else ""
+            )
+        self._show_details()
+
+    def keep_apart(self) -> None:
+        pairs = self._selected_pair_rows()
+        if not pairs:
+            tooltip("Select one or more look-alike pairs first.", parent=self)
+            return
+
+        def op(col):
+            changes = None
+            for _row, a, b in pairs:
+                changes = link_op(col, [a, b])
+            return changes
+
+        CollectionOp(self, op).success(
+            lambda _: (self._refresh_apart_column(),
+                       tooltip(f"Keeping {len(pairs)} pair(s) apart.", parent=self))
+        ).run_in_background()
+
+    def stop_keeping_apart(self) -> None:
+        note_ids = sorted({n for _row, a, b in self._selected_pair_rows() for n in (a, b)})
+        if not note_ids:
+            tooltip("Select one or more look-alike pairs first.", parent=self)
+            return
+        if not any(
+            kept_apart(self.by_id[i].card.tags, self.by_id[j].card.tags)
+            for i, j in (self.pairs_table.item(r, 0).data(Qt.ItemDataRole.UserRole)
+                         for r, _a, _b in self._selected_pair_rows())
+        ):
+            tooltip("Those pairs aren't being kept apart.", parent=self)
+            return
+        CollectionOp(self, lambda col: unlink_notes(col, note_ids)).success(
+            lambda _: self._refresh_apart_column()
+        ).run_in_background()
+
     def _pair_html(self, a_id: int, b_id: int) -> str:
         esc = html.escape
         a, b = self.by_id.get(a_id), self.by_id.get(b_id)
         if not a or not b:
             return ""
         pair = next((p for p in a.similar if b_id in (p.card_id, p.other_id)), None)
-        if pair and pair.kind == "duplicate":
+        if kept_apart(a.card.tags, b.card.tags):
             advice = (
+                "These cards are being kept apart: after you answer one, the other "
+                "waits until another day. "
+            )
+        else:
+            advice = ""
+        if pair and pair.kind == "duplicate":
+            advice += (
                 "These two cards test the same fact. Keep the better one and suspend "
                 "or delete the other, so you stop reviewing it twice."
             )
         else:
-            advice = (
+            advice += (
                 "These prompts are almost the same but the answers differ, so you will "
                 "mix them up. Make the difference stand out in each question (bold the "
                 "word that differs), or merge them into one card that contrasts both."

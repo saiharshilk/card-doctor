@@ -10,10 +10,6 @@ except ImportError:  # running outside Anki, e.g. under pytest
     mw = None
 
 if mw is not None:
-    from aqt.qt import QAction
+    from . import hooks
 
-    from .ui import open_dialog
-
-    action = QAction("Card Doctor…", mw)
-    action.triggered.connect(open_dialog)
-    mw.form.menuTools.addAction(action)
+    hooks.register()

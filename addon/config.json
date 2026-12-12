@@ -1,6 +1,8 @@
 {
   "default_search": "-is:suspended -is:new",
   "show_top": 200,
+  "keep_apart_enabled": true,
+  "keep_apart_notify": true,
   "thresholds": {},
   "ai": {
     "api_key": "",

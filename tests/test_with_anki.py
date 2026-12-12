@@ -142,3 +142,64 @@ def test_refuses_to_overwrite_a_note_edited_meanwhile(col):
     col.update_note(note)
     with pytest.raises(NoteChangedError):
         apply_suggestion(col, snap, Suggestion("rewrite", "", "", [{"Front": "Q2", "Back": "A"}]))
+
+
+# Keeping confusable notes apart ---------------------------------------------
+
+from addon.keep_apart import bury_partners, link_notes, unlink_notes  # noqa: E402
+
+
+def answer_next(col):
+    queued = col.sched.get_queued_cards()
+    q = queued.cards[0]
+    card = col.get_card(q.card.id)
+    card.start_timer()
+    col.sched.answer_card(col.sched.build_answer(card=card, states=q.states, rating=CardAnswer.GOOD))
+    return col.get_card(card.id)
+
+
+def queued_note_ids(col):
+    return {col.get_card(q.card.id).nid for q in col.sched.get_queued_cards(fetch_limit=50).cards}
+
+
+def test_linked_notes_are_not_shown_the_same_day(col):
+    add(col, "Basic", "Neuro", "Absence seizures in children: drug of choice?", "Ethosuximide")
+    add(col, "Basic", "Neuro", "Absence seizures in adults: drug of choice?", "Valproate")
+    add(col, "Basic", "Neuro", "Unrelated card", "x")
+    col.decks.select(col.decks.id("Neuro"))
+    kids, adults, other = sorted(col.find_notes("deck:Neuro"))
+    group = link_notes(col, [kids, adults])
+    assert group == str(kids)
+
+    answered = answer_next(col)
+    assert answered.nid == kids
+    buried = bury_partners(col, answered)
+    assert [col.get_card(c).nid for c in buried] == [adults]
+    assert adults not in queued_note_ids(col)
+    assert other in queued_note_ids(col)
+
+    # One Undo reverts both the answer and the bury.
+    col.undo()
+    assert {kids, adults} <= queued_note_ids(col)
+    assert col.get_card(answered.id).queue == 0  # new again
+
+
+def test_unlinked_and_unrelated_cards_are_left_alone(col):
+    add(col, "Basic", "Neuro", "A", "1")
+    add(col, "Basic", "Neuro", "B", "2")
+    col.decks.select(col.decks.id("Neuro"))
+    a, b = sorted(col.find_notes("deck:Neuro"))
+    link_notes(col, [a, b])
+    unlink_notes(col, [a, b])
+    assert col.get_note(a).tags == [] and col.get_note(b).tags == []
+    assert bury_partners(col, answer_next(col)) == []
+
+
+def test_picking_overlapping_pairs_makes_one_group(col):
+    for q in ("A", "B", "C"):
+        add(col, "Basic", "Neuro", q, q)
+    a, b, c = sorted(col.find_notes("deck:Neuro"))
+    first = link_notes(col, [a, b])
+    second = link_notes(col, [c, b])
+    assert first == second
+    assert len(col.find_notes(f'"tag:CardDoctor::apart::{first}"')) == 3
