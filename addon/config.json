@@ -1,0 +1,5 @@
+{
+  "default_search": "-is:suspended -is:new",
+  "show_top": 200,
+  "thresholds": {}
+}

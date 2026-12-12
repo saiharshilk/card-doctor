@@ -1,0 +1,12 @@
+[project]
+name = "card-doctor"
+version = "0.1.0"
+description = "Anki add-on that finds your worst flashcards and helps you fix them"
+requires-python = ">=3.9"
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+
+[tool.ruff]
+line-length = 100
