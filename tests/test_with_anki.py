@@ -151,7 +151,9 @@ def test_refuses_to_overwrite_a_note_edited_meanwhile(col):
 
 # Keeping confusable notes apart ---------------------------------------------
 
+from addon.engine.apart import kept_apart  # noqa: E402
 from addon.keep_apart import bury_partners, link_notes, unlink_notes  # noqa: E402
+from addon.progress_store import measure_fixes  # noqa: E402
 
 
 def answer_next(col):
@@ -196,8 +198,38 @@ def test_unlinked_and_unrelated_cards_are_left_alone(col):
     a, b = sorted(col.find_notes("deck:Neuro"))
     link_notes(col, [a, b])
     unlink_notes(col, [a, b])
-    assert not any("apart::" in t and "fixed" not in t for t in col.get_note(a).tags + col.get_note(b).tags)
+    # Both the group tag and the keep-apart fix tag are gone, so the
+    # Progress tab no longer lists the link.
+    assert not any("apart::" in t for t in col.get_note(a).tags + col.get_note(b).tags)
+    assert measure_fixes(col) == []
     assert bury_partners(col, answer_next(col)) == []
+
+
+def test_stop_keeping_apart_is_one_undo_step(col):
+    add(col, "Basic", "Neuro", "A", "1")
+    add(col, "Basic", "Neuro", "B", "2")
+    a, b = sorted(col.find_notes("deck:Neuro"))
+    link_notes(col, [a, b])
+    before = {n: sorted(col.get_note(n).tags) for n in (a, b)}
+    unlink_notes(col, [a, b])
+    col.undo()
+    assert {n: sorted(col.get_note(n).tags) for n in (a, b)} == before
+
+
+def test_unlinking_keeps_other_links_and_frees_a_lone_note(col):
+    for q in ("A", "B", "C", "D"):
+        add(col, "Basic", "Neuro", q, q)
+    a, b, c, d = sorted(col.find_notes("deck:Neuro"))
+    link_notes(col, [a, b, c])
+    link_notes(col, [c, d])  # joins the same group
+    unlink_notes(col, [a, b])
+    # C and D are still kept apart, and keep their fix tags.
+    assert kept_apart(col.get_note(c).tags, col.get_note(d).tags)
+    assert any(t.startswith("CardDoctor::fixed::apart") for t in col.get_note(d).tags)
+    unlink_notes(col, [c])
+    # D is now alone in its group, so it is taken out too.
+    assert not any("apart::" in t for t in col.get_note(d).tags)
+    assert measure_fixes(col) == []
 
 
 def test_picking_overlapping_pairs_makes_one_group(col):

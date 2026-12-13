@@ -37,7 +37,7 @@ Cards that look alike but have different answers (drug of choice in *children* v
 - **Undo:** the bury is part of the same undo step as your answer, so one Undo brings back both.
 - **Where it's stored:** links are tags (`CardDoctor::apart::<id>`), so they sync and show in the Browser. Picking A+B and then B+C puts all three in one group.
 - **On phones:** AnkiMobile and AnkiDroid can't run add-ons, so the burying only happens when you review on your computer. The links are kept and work again next time you review there.
-- **Undo a link:** **Stop keeping apart** on the Look-alike tab, or the same item in the Browser's right-click menu.
+- **Undo a link:** **Stop keeping apart** on the Look-alike tab, or the same item in the Browser's right-click menu. The link is also dropped from the Progress tab. If that leaves one note alone in a group, it's taken out too.
 - **Pause it:** set `keep_apart_enabled` to `false` in the add-on's config.
 
 ### Progress: did the fixes work?
